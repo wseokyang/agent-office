@@ -540,5 +540,18 @@
       "query-launcher.blend": "b2fc757cdbb20f8e231436a669b5a96a9ec924d658902591b9c2ea97fc935a9f",
       "wren.blend": "998e74eeb89eb353e921f4520c779c32f4d98aa83e89cf15b9708115a440eac1"
     }
+  },
+  "figures": {
+    "title": "사무실 인물 피규어",
+    "author": "Agent Office",
+    "credit": "Original static meshes sculpted for Agent Office",
+    "generator": "assets/tools/trump-figure.py",
+    "repositoryDirectory": "assets/runtime/seasons",
+    "files": {
+      "trump-desk.glb": "3f07b4f0aff7131b522df6eb68d8bb687320939a30432235d42a575855df5a35",
+      "trump-desk.webp": "046ad6c357cb0386e1add6ce09cc22af5654692f7af7ba678df00338b583ee4d",
+      "trump-floor.glb": "861f0c3c3d3bf3e5926c63dfc6f98cdcc7d8e0fe2f402e832d2f9731caee41b3",
+      "trump-floor.webp": "133a68f60282ab59cd6f461ad82d2ae854198a18b0ea70ee73324b49a7c25211"
+    }
   }
 }

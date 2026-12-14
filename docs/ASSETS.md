@@ -1,6 +1,6 @@
 # 3D 에셋 관리
 
-브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 배포 파일은 GLB 291개, 아바타 카탈로그 JSON 1개, 썸네일·방진복 동작 미리보기 WebP 12개다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
+브리지가 `assets/runtime/`을 `/assets/`에서 제공한다. 현장에서 사용하는 URL은 예를 들어 `/assets/hbm/tc-bonder.glb`다. 배포 파일은 GLB 299개, 아바타 카탈로그 JSON 1개, 썸네일·테마·방진복 동작 미리보기 WebP 40개다. 서비스 실행과 기본 에셋 검증에는 Blender가 필요하지 않다.
 
 | 경로 | 용도 |
 | --- | --- |
@@ -13,7 +13,7 @@
 
 ## 배포 파일 검증
 
-저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 81개와 배포 파일 304개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
+저장소 루트에서 다음 명령을 실행한다. Node.js 기본 모듈만으로 원본 81개와 배포 파일 340개의 SHA-256을 검사한다. 파일 누락, 체크섬 변경, 명세에 없는 배포 파일이 있으면 실패한다.
 
 ```sh
 node assets/tools/verify.mjs
@@ -52,6 +52,7 @@ node assets/tools/verify.mjs
 | 메모리 테스트·신뢰성 장비 17종 | `reltest-equipment.py` | `pack-instruments.mjs RAW reltest` |
 | 후공정 · HBM 계측 장비 12종 | `metrology-equipment.py` | `pack-instruments.mjs RAW metrology` |
 | 사계절 장식, 마스코트 인형과 조각상 | `office-seasons.py` | `pack-seasons.mjs RAW` |
+| 인물 피규어 2종 | `trump-figure.py` | `pack-figures.mjs RAW` |
 | 사무실 가구 20종과 스피드 게이트 | `office-furniture.py` | `pack-furniture.mjs RAW [출력 폴더]` |
 
 여기서 `RAW`는 해당 팩만 내보낸 폴더다. 캐리어는 `Payload01`부터 `Payload08`까지의 노드를 보존한다. 에어샤워 모델은 문 노드 `door_front`, `door_back`을 사용한다.
@@ -77,6 +78,22 @@ node assets/tools/avatar/pack.mjs --check
 ```
 
 이 검사는 에셋 도구의 npm 의존성을 사용해 파츠의 바인드 행렬, 색상 슬롯, 해시, 용량을 확인한다. 전체 파츠·썸네일의 배포 한도는 2.5 MB다. 원본 패턴부터 다시 제작하려면 기존 캐릭터 제작 키트를 `CHARACTER_KIT`로 지정하고 Blender 4.5에서 `bash assets/tools/avatar/build.sh atlas`를 실행한다. `BLENDER`로 실행 파일, `AVATAR_SCREENSHOTS`로 작업 시트 출력 폴더를 바꿀 수 있다. 웹과 에셋 제작 의존성, Playwright Chromium이 설치된 환경에서는 `node assets/tools/gowning/preview.mjs`로 배포 동작에서 5종의 착용 미리보기를 생성한다.
+
+## 인물 피규어
+
+[백악관 공식 인물 사진](https://www.whitehouse.gov/presidents/donald-j-trump/)을 시각적으로 참고해 머리카락, 얼굴, 양복과 받침을 Blender의 메시로 직접 조형했다. 사진과 외부 텍스처를 모델에 포함하지 않는다. 두 GLB는 관절이나 동작 클립이 없는 고정형 소품이다.
+
+`trump-desk`는 받침 포함 높이 0.48m이며 책상·테이블에 놓으면 상판에 맞춰진다. `trump-floor`는 구두 밑이 원점인 1.82m 전시용이다. 계절별 자동 배치에서 제외하며, 사용자가 배치한 피규어는 연중 표시한다. 카탈로그의 크기와 배치 영역은 `packages/world/src/seasonal-items.ts`에 있다.
+
+```sh
+npm --prefix assets/tools ci
+raw=$(mktemp -d)
+blender -b --factory-startup --python-exit-code 1 -P assets/tools/trump-figure.py -- "$raw" --source
+node assets/tools/pack-figures.mjs "$raw"
+node assets/tools/verify.mjs
+```
+
+`--source`는 부품을 개별 편집할 수 있는 Blender 파일도 임시 폴더에 저장한다. 같은 생성기에 `--proof`를 주면 여러 방향의 정지 이미지를 렌더링한다. 패커는 압축한 GLB와 투명 썸네일만 `assets/runtime/seasons/`에 배포하고 `sources.json`의 `figures` 항목을 갱신한다.
 
 ## 사무실 테마와 마스코트
 

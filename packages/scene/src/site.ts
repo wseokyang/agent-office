@@ -326,6 +326,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
         wafers.add(n.port)
     }
   const shuttles = new Map<string, QueryShuttle>()
+  const queryPods = new Map<string, T.Group>()
   const rails = [...network.polylines]
   for (const [shelf, pod] of commonPods) {
     const delivery = queryDelivery(office, shelf)
@@ -334,6 +335,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
     const shuttle = new QueryShuttle(scene, pod, delivery)
     cleanroom.set(shuttle.car, true)
     shuttles.set(delivery.terminal, shuttle)
+    queryPods.set(delivery.terminal, pod)
     entities.set(shelf + '/shuttle', shuttle.car)
     entities.set(shelf + '/carrier', pod)
   }
@@ -352,6 +354,7 @@ export function buildSite(scene: T.Scene, office: Office, shadowChanged: () => v
   })
   return {
     entities,
+    queryPods,
     partAreas,
     theme,
     badgeMaterial: mark?.material,

@@ -1,8 +1,20 @@
 import * as T from 'three'
 import { sceneHash, type Assignment, type Office } from '@agent-office/world/scene'
 import { createMonitorAtlas, screenStyles, tileHeight, tileWidth } from './monitor-atlas.js'
+import type { QuestionCue } from './interaction.js'
 
 type Mode = Office['display']['monitorScreen']
+// A result can be the first observed event for a tool. Count its identity once,
+// including errors and cancellations, regardless of which phases arrived.
+export function briefingToolCount(events: readonly QuestionCue[]) {
+  const calls = new Set<string>()
+  for (const event of events) {
+    if (event.toolCall) calls.add(event.toolCall)
+    else if (event.kind === 'work') calls.add(event.id)
+  }
+  return calls.size
+}
+
 export function monitorStyle(mode: Mode, item: string, slot: string, task: string) {
   if (mode && mode !== 'random') return mode
   const hash = sceneHash(JSON.stringify([item, slot, task]))
@@ -46,6 +58,7 @@ export class OfficeMonitors {
   private dark = new T.MeshBasicMaterial({ color: '#101820', toneMapped: false })
   private assignments: Assignment[] = []
   private sharedSeed = ''
+  private briefing?: { screen: string; key: string; face: T.MeshBasicMaterial }
 
   constructor(private mode: Mode) {}
 
@@ -68,7 +81,62 @@ export class OfficeMonitors {
     for (const panel of this.panels) this.sync(panel)
   }
 
+  setBriefing(screen: string | undefined, events: readonly QuestionCue[]) {
+    if (!screen || this.mode === 'off') return
+    const last = events.at(-1)
+    const key = last?.kind === 'complete' ? last.id : undefined
+    if (this.briefing?.key === key) return
+    this.briefing?.face.map?.dispose()
+    this.briefing?.face.dispose()
+    this.briefing = undefined
+    if (key && last) {
+      // Synthetic monitor graphics contain only counts of public event types.
+      const board = document.createElement('canvas')
+      board.width = 960
+      board.height = 410
+      const ctx = board.getContext('2d')!
+      ctx.fillStyle = '#123448'
+      ctx.fillRect(0, 0, 960, 410)
+      ctx.fillStyle = last.color
+      ctx.fillRect(0, 0, 16, 410)
+      ctx.font = '600 47px "IBM Plex Sans KR",sans-serif'
+      ctx.fillStyle = '#c2e2f1'
+      ctx.fillText(last.code, 60, 77)
+      ctx.font = '600 78px "IBM Plex Sans KR",sans-serif'
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText('조사 브리핑', 55, 177)
+      const metrics = [
+        ['위임', events.filter(e => e.kind === 'handoff').length],
+        ['도구', briefingToolCount(events)],
+        ['오류', events.filter(e => e.kind === 'error').length],
+      ] as const
+      metrics.forEach(([title, count], i) => {
+        const x = 55 + 292 * i
+        ctx.fillStyle = '#21495d'
+        ctx.fillRect(x, 216, 270, 142)
+        ctx.font = '600 45px "IBM Plex Sans KR",sans-serif'
+        ctx.fillStyle = '#dff5f7'
+        ctx.fillText(title, x+20, 303)
+        ctx.fillStyle = '#ffffff'
+        ctx.font = '600 68px "IBM Plex Sans KR",sans-serif'
+        ctx.fillText(String(count), x+150, 309, 108)
+      })
+      const map = new T.CanvasTexture(board)
+      map.colorSpace = T.SRGBColorSpace
+      this.briefing = { key, screen, face: new T.MeshBasicMaterial({ map, toneMapped: false }) }
+    }
+    for (const panel of this.panels) if (panel.id === screen) this.sync(panel)
+  }
+
   private sync(panel: Panel) {
+    if (this.briefing?.screen === panel.id) {
+      panel.mesh.material = this.briefing.face
+      panel.column = panel.tile = -1
+      const uv = panel.mesh.geometry.attributes.uv
+      uv.setXY(0, 0, 1).setXY(1, 1, 1).setXY(2, 0, 0).setXY(3, 1, 0)
+      uv.needsUpdate = true
+      return
+    }
     const task = monitorTask(this.assignments, panel.id, panel.owner)
     const seed = task?.id ?? (panel.owner ? '' : this.sharedSeed)
     const style = monitorStyle(this.mode, panel.id, panel.slot, seed)
@@ -107,6 +175,8 @@ export class OfficeMonitors {
   }
 
   dispose() {
+    this.briefing?.face.map?.dispose()
+    this.briefing?.face.dispose()
     for (const { mesh } of this.panels) mesh.geometry.dispose()
     this.lit.map?.dispose()
     this.lit.dispose()

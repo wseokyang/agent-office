@@ -123,9 +123,9 @@ test('real OpenCode queries type at the desk, then share one gowning and return 
   await page.keyboard.press('Escape')
   await activity.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 390, height: 780 })
-  // The sidebar was opened at desktop width and stays open as a drawer after the resize.
-  const scrim = page.getByRole('button', { name: '대화 메뉴 닫기', exact: true })
-  if (await scrim.isVisible()) await scrim.dispatchEvent('click')
+  // The responsive media-query handler closes the desktop sidebar. Wait for
+  // that transition instead of trying to click a disappearing backdrop.
+  await page.locator('button.scrim').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: '조사 기록', exact: true }).click()
   await workRow.click()
   await activity.waitFor()

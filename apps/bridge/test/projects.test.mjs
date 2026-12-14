@@ -141,6 +141,37 @@ test('same server serves two scoped feeds over one subscription and preserves re
   const created = await api('projects', 'POST', input, true)
   assert.equal(created.statusCode, 201, JSON.stringify(created.data))
   const id = created.data.id
+  const life = 'projects/' + id + '/life'
+  await t.test('mascot care is project-local, conditional and persisted without editing the office', async () => {
+    const file = join(b, '.agent-office/life.json')
+    const office = await api('projects/' + id + '/office')
+    const initial = await api(life)
+    assert.equal(initial.statusCode, 200)
+    assert.equal(initial.data.state.active, 'cat')
+    assert.equal(initial.data.configured, true)
+    assert.equal(initial.data.local, true)
+    assert.ok(Number.isFinite(initial.data.now))
+    assert.deepEqual(initial.data.pairs, [])
+    const revision = initial.headers.etag
+    assert.equal(revision, '"missing"')
+    const profile = { type: 'profile', kind: 'cat', name: '나비', accent: '#4b6780' }
+    assert.equal((await api(life, 'POST', profile, false, revision)).statusCode, 401)
+    assert.equal((await api(life, 'POST', profile, true)).statusCode, 428)
+    assert.equal((await api(life, 'POST', { type: 'unknown' }, true, revision)).statusCode, 422)
+    assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+    const saved = await api(life, 'POST', profile, true, revision)
+    assert.equal(saved.statusCode, 200)
+    assert.notEqual(saved.headers.etag, revision)
+    assert.equal(saved.data.state.pets.cat.name, profile.name)
+    const feed = { type: 'care', kind: 'cat', care: 'feed' }
+    assert.equal((await api(life, 'POST', feed, true, revision)).statusCode, 412)
+    const fed = await api(life, 'POST', feed, true, saved.headers.etag)
+    assert.equal(fed.statusCode, 200)
+    assert.notEqual(fed.headers.etag, saved.headers.etag)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), fed.data.state)
+    assert.deepEqual((await api('life')).data.state, initial.data.state)
+    assert.equal((await api('projects/' + id + '/office')).headers.etag, office.headers.etag)
+  })
   await t.test('scoped offices retain independent display settings through a v1 migration', async () => {
     const path = 'projects/' + id + '/office'
     assert.deepEqual((await api('office/defaults')).data.lines.map(line => line.id), ['cpkg', 'spkg'])
@@ -252,6 +283,18 @@ test('same server serves two scoped feeds over one subscription and preserves re
   await reconnected
   assert.equal((await api('snapshot')).statusCode, 502)
   assert.equal((await api('projects/' + id + '/snapshot')).statusCode, 200)
+  await t.test('reopens the mascot profile and preserves invalid local settings without disclosing their contents', async () => {
+    assert.equal((await api(life)).data.state.pets.cat.name, '나비')
+    const file = join(b, '.agent-office/life.json')
+    const broken = '{"note":"incomplete test data"'
+    writeFileSync(file, broken)
+    const invalid = await api(life)
+    assert.equal(invalid.statusCode, 422)
+    assert.doesNotMatch(JSON.stringify(invalid.data), /incomplete test data/)
+    const etag = '"' + createHash('sha256').update(broken).digest('hex') + '"'
+    assert.equal((await api(life, 'POST', { type: 'mascot', kind: 'dog' }, true, etag)).statusCode, 422)
+    assert.equal(readFileSync(file, 'utf8'), broken)
+  })
   assert.equal(subscriptions, 2)
   assert.equal((await api('projects/' + id, 'DELETE', undefined, true)).statusCode, 204)
   assert.deepEqual(
@@ -273,7 +316,9 @@ test('URL-only project observes the upstream and stores its settings on the brid
     request(bridge.server, '/api/projects/default/' + path, method, data, admin)
   assert.equal((await api('snapshot')).data.project, 'fab')
   assert.equal((await api('settings/access')).data.writable, false)
+  assert.equal((await api('life')).data.local, false)
   for (const [path, method] of [
+    ['life', 'POST'],
     ['conversations', 'POST'],
     ['native/config', 'PUT'],
     ['office', 'PUT'],

@@ -24,6 +24,7 @@
     parts = [],
     replay = false,
     observing = false,
+    observationHint = '이 현장은 관찰 전용입니다.',
     selected,
     questionLabel = '질문',
     draft = $bindable(),
@@ -48,6 +49,7 @@
     memberName?: (member: string) => string
     parts?: OfficePart[]
     observing?: boolean
+    observationHint?: string
     replay?: boolean
     rows: Row[]
     selected: string
@@ -244,7 +246,7 @@
       {observing ? '아직 기록된 활동이 없습니다.' : '무엇을 조사할까요?'}
     </p>{/if}
   {#if pending}<button class="new-records" onclick={showNew}>새 기록 {pending}건</button>{/if}
-  {#if observing && !replay}<small class="ops-message">이 현장은 관찰 전용입니다.</small
+  {#if observing && !replay}<small class="ops-message">{observationHint}</small
     >{:else if !replay}<div class="compose">
       {#if notice}<small role="status">{notice}</small>{/if}
       {#if stop}

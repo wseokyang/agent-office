@@ -17,6 +17,7 @@ import {
   prepareFabSave,
   type Office,
 } from '@agent-office/world'
+import { lifeRoute } from '../life-route.js'
 import { memberIds, ProjectAgents } from './agents.js'
 import { defaultTeamPreview, installDefaultTeamIfEmpty, saveDefaultTeam } from './default-team.js'
 import { writeAgent } from './agent-edits.js'
@@ -403,6 +404,8 @@ export async function openProject(
         requireAdmin()
         return json(res, 200, { authenticated: true })
       }
+      if (url.pathname === '/api/life')
+        return lifeRoute(req, res, history, officeFiles, nativeFiles, adminPassword, requireAdmin)
       if (url.pathname === '/api/office') {
         if (method === 'GET') return json(res, 200, state.office, state.etag)
         requireAdmin()

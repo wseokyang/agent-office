@@ -176,6 +176,8 @@ function animationLibrary(gltf: GLTF): Motions {
   for (const name of [
     'talk',
     'talk_listen',
+    'point',
+    'point_screen_explain',
     'nod_yes',
     'shake_no',
     'error_shock',
@@ -184,6 +186,8 @@ function animationLibrary(gltf: GLTF): Motions {
     'wait_tap_foot',
     'wave',
     'cheer',
+    'applaud',
+    'coffee_drink',
     'present',
     'look_at_watch',
     'neck_stretch',
@@ -239,6 +243,7 @@ export class TeamCharacter {
   private otherHand = new THREE.Vector3()
   private stylus?: THREE.Mesh
   private badge?: THREE.Mesh
+  private glance?: { model: THREE.Object3D; spine: THREE.Object3D; neck: THREE.Object3D; torso: THREE.Quaternion; head: THREE.Quaternion }
 
   constructor(
     characters: Record<string, CharacterSpec>,
@@ -617,7 +622,15 @@ export class TeamCharacter {
     if (this.prop === 'laptop') p.position.y -= 0.035
   }
 
-  tick(dt: number, clipTime?: number) {
+  tick(dt: number, clipTime?: number, glance = 0) {
+    // Restore the authored pose before sampling again. GLB clips without a neck
+    // channel must not accumulate the small, additive glance on every frame.
+    const last = this.glance
+    if (last) {
+      last.spine.quaternion.copy(last.torso)
+      last.neck.quaternion.copy(last.head)
+      if (!glance || last.model !== this.current?.model) this.glance = undefined
+    }
     // The passage supplies its exact authored time, including a changed playback
     // rate or an outfit that finished loading after the phase started.
     const sampled =
@@ -640,6 +653,20 @@ export class TeamCharacter {
       const name = this.action.getClip().name
       const seated = name.startsWith('seated:') || name === 'sit_down' || name === 'mouse_click'
       this.play(seated ? 'sit_idle' : 'idle')
+    }
+    if (glance && this.current) {
+      if (!this.glance) {
+        const spine = this.current.model.getObjectByName('Spine')
+        const neck = this.current.model.getObjectByName('Neck')
+        if (spine && neck) this.glance = { model: this.current.model, spine, neck, torso: new THREE.Quaternion(), head: new THREE.Quaternion() }
+      }
+      if (this.glance) {
+        const { spine, neck, torso, head } = this.glance
+        torso.copy(spine.quaternion)
+        head.copy(neck.quaternion)
+        spine.rotateY(glance * .35)
+        neck.rotateY(glance * .65)
+      }
     }
     this.placeProp()
   }

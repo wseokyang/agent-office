@@ -135,6 +135,10 @@
   min-width: 60px;
   accent-color: var(--copper);
 }
+.replay-bar .reel { display: inline-flex; align-items: center; gap: 6px; }
+.replay-bar .reel[aria-pressed=true] { background: var(--blue); color: white; }
+.shot-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.shot-nav button { width: 36px; font-size: 20px; padding: 2px; }
 .replay-bar output,
 .replay-bar time {
   font-variant-numeric: tabular-nums;
@@ -152,8 +156,15 @@
     flex-wrap: wrap;
   }
   .replay-bar {
-    gap: 7px;
+    gap: 6px;
+    font-size: 13px;
+    padding: 7px 10px;
   }
+  .replay-bar button { padding-inline: 8px; }
+  .replay-bar strong { display: none; }
+  .replay-bar .back-live { order: -1; }
+  .replay-bar .shot-nav { flex: 1 0 100%; }
+  .replay-bar .shot-nav button { width: 44px; min-height: 42px; }
   .replay-bar time {
     display: none;
   }

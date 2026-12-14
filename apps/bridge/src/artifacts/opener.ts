@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { isAbsoluteDirectory } from '@agent-office/opencode-adapter/files'
 import { hostPlatform, nativeArtifactPath, type ArtifactSource } from './files.js'
 import { HttpError } from '../transport.js'
+import { childEnvironment } from '../service-env.js'
 
 const host = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i
 export function localViewer(req: IncomingMessage) {
@@ -30,9 +31,9 @@ type Runner = (command: string, args: string[]) => Promise<string>
 const exec = promisify(execFile)
 const run: Runner = async (command, args) => {
   if (command === 'wslpath')
-    return (await exec(command, args, { shell: false, timeout: 5000, maxBuffer: 16384 })).stdout
+    return (await exec(command, args, { shell: false, env: childEnvironment(), timeout: 5000, maxBuffer: 16384 })).stdout
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, { shell: false, stdio: 'ignore', windowsHide: true })
+    const child = spawn(command, args, { shell: false, env: childEnvironment(), stdio: 'ignore', windowsHide: true })
     // Some associations keep the opener process alive until the document closes.
     const started = setTimeout(() => {
       child.unref()

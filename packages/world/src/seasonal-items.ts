@@ -8,7 +8,12 @@ function prop(label: string, season: OfficeTheme, mount: 'floor' | 'table' | 'wa
 }
 // Footprints and base offsets follow the authored GLBs in metres.
 const dollScale = 1.5
+const figures: Record<string, ReturnType<typeof prop> & { height: number }> = {
+  'trump-desk': { ...prop('트럼프 탁상 피규어', 'default', 'table', [-.13, -.125, .125, .125]), height: .48 },
+  'trump-floor': { ...prop('트럼프 전시 피규어', 'default', 'floor', [-.505, -.49, .47, .425]), height: 1.82 },
+}
 const seasonalItems: Record<string, ReturnType<typeof prop>> = {
+  ...figures,
   'big-tree': prop('대형 크리스마스트리', 'winter', 'floor', [-0.99, -1.01, 1.03, 1.01]),
   'tree': prop('크리스마스트리', 'winter', 'floor', [-0.47, -0.48, 0.5, 0.51]),
   'garland': prop('크리스마스 가랜드', 'winter', 'wall', [-0.92, -0.04, 0.92, 0.06], 0.03),
@@ -44,6 +49,11 @@ export function seasonalEntry(item: Item) {
   return seasonalItems[item.type]
 }
 
+export function figureHeight(item: Item | undefined) {
+  if (!item || !Object.hasOwn(figures, item.type) || !seasonalEntry(item)) return
+  return figures[item.type].height * (item.scale?.[1] ?? 1)
+}
+
 export function seasonalModelScale(asset: string | undefined, scale: Position = [1, 1, 1]): Position {
   const type = asset?.match(/^\/assets\/seasons\/([\w-]+)\.glb$/)?.[1]
   if (!type || !Object.hasOwn(seasonalItems, type)) return scale
@@ -59,7 +69,8 @@ export function seasonalVisible(item: Item, theme: OfficeTheme) {
 export function seasonalTemplates(room: string): Item[] {
   return Object.entries(seasonalItems).map(([type, { label, season, footprint }]) => ({
     type, label, asset: '/assets/seasons/' + type + '.glb', room, footprint,
-    pose: [0, 0, 0, 0], tags: ['seasonal'], capabilities: [], workSpots: [], oht: false, visitable: false,
+    pose: [0, 0, 0, 0], tags: Object.hasOwn(figures, type) ? ['seasonal', 'figure'] : ['seasonal'],
+    capabilities: [], workSpots: [], oht: false, visitable: false,
     seasonVisibility: season === 'default' ? 'always' : 'season',
   }))
 }

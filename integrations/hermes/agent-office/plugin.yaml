@@ -1,0 +1,12 @@
+name: agent-office
+version: 1.0.0
+description: Send metadata-only live activity to an Agent Office bridge.
+provides_hooks:
+  - pre_llm_call
+  - on_tool_start
+  - post_tool_call
+  - subagent_start
+  - subagent_stop
+  - on_stream_delta
+  - post_llm_call
+  - on_session_end

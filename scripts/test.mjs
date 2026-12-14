@@ -40,7 +40,14 @@ async function runBrowser(files) {
       const other = files.filter(file => !gpuScenarios.includes(file))
       return await runTests(heavy, env, 1) || await runTests(other, { ...env, AGENT_OFFICE_TEST_GPU: '0' })
     }
-    return await runTests(files, env)
+    // This scenario measures the two-second prompt-to-walk deadline on the
+    // real clock. Other software WebGL processes can starve its animation frames.
+    const timed = `${web}/test/team-activity-browser.test.mjs`
+    if (files.includes(timed)) {
+      const result = await runTests([timed], env, 1)
+      if (result) return result
+    }
+    return await runTests(files.filter(file => file !== timed), env)
   } finally {
     await rm(outDir, { recursive: true, force: true })
   }

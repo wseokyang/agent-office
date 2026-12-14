@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { editJson, parseConfig } from '@agent-office/opencode-adapter/files'
 import { opencodeBinary, spawnOpenCode, stopChild } from '../../bin/opencode-process.mjs'
 import { HttpError } from '../transport.js'
+import { childEnvironment } from '../service-env.js'
 import { validateFolder } from './folders.js'
 
 const host = '127.0.0.1'
@@ -35,7 +36,7 @@ function launch(folder: string, password: string, port: number) {
     throw new HttpError(422, 'opencode를 찾을 수 없습니다. 설치 후 다시 시도하세요.')
   }
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...childEnvironment(),
     OPENCODE_USERNAME: 'opencode',
     OPENCODE_PASSWORD: password,
   }
@@ -50,10 +51,6 @@ function launch(folder: string, password: string, port: number) {
   } catch {
     // Let OpenCode expand or diagnose inline text that is not a standalone JSONC document.
   }
-  // Native project plugins and tools inherit this environment. Bridge credentials
-  // belong to the parent, while normal provider and opencode settings belong here.
-  for (const key of Object.keys(env))
-    if (/^AGENT_OFFICE_(ADMIN_PASSWORD|OPENCODE_PASSWORD)$/i.test(key)) delete env[key]
   return spawnOpenCode(bin, ['serve', '--hostname', host, '--port', String(port)], {
     cwd: validateFolder(folder),
     env,

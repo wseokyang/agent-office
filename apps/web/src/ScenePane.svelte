@@ -1,21 +1,35 @@
 <script lang="ts">
   import { officeThemeView } from './office-theme.svelte'
   import { tick, untrack, type Snippet } from 'svelte'
-  import { residentActorIds, type Office } from '@agent-office/world/scene'
+  import { residentActorIds, type Office, type LifeSnapshot, type MascotView } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
-  import { teamQuestion } from './team-question'
+  import { arrivalMotion, teamQuestion } from './team-question'
   import type { Display } from './api'
   import AgentActivity from './AgentActivity.svelte'
+  import QuestionTrail from './QuestionTrail.svelte'
+  import { questionTrails } from './question-trail'
+  import Icon from './Icon.svelte'
   import { deriveAgentActivity } from './agent-activity'
   let {
     office,
+    life,
+    mascot,
+    petStatus = $bindable(),
+    openStaff,
     scene,
     selected,
     dark,
     pick,
     bubbles = [],
     bubbleClick,
+    trailSession,
+    followOnArrival = false,
+    startHighlights,
+    stopHighlights,
+    onSceneReady,
+    highlights = false,
+    shotPlaying = false,
     playbackRate = 0,
     at,
     password = '',
@@ -24,12 +38,23 @@
     activityActions,
   }: {
     office: Office
+    life?: LifeSnapshot
+    mascot?: MascotView
+    petStatus?: SceneStatus['mascot']
+    openStaff?: (actor: string) => void
     scene: Display
     selected: string
     dark: boolean
     pick: (id: string) => void
     bubbles?: Bubble[]
     bubbleClick?: (b: Bubble) => void
+    trailSession?: string
+    followOnArrival?: boolean
+    startHighlights?: (root: string, lot?: string) => void
+    stopHighlights?: () => void
+    onSceneReady?: (ready: boolean) => void
+    highlights?: boolean
+    shotPlaying?: boolean
     playbackRate?: number
     at?: number
     password?: string
@@ -38,6 +63,8 @@
     activityActions?: Snippet<[string | undefined]>
   } = $props()
   let objectMenu = $state<HTMLDetailsElement>()
+  let auto = $state(untrack(() => followOnArrival && !matchMedia('(prefers-reduced-motion: reduce)').matches)), visible = $state(true)
+  let trails = $derived(trailSession === undefined ? [] : questionTrails(scene.timeline, office, scene.assignments, trailSession))
   let objectActions = $derived.by(() => {
     const actions = new Map<OfficeObjectAction, string>()
     for (const [id, item] of Object.entries(office.world.items)) {
@@ -61,6 +88,7 @@
     failed = $state(false),
     status = $state<SceneStatus>({ office: 0, fab: 0, running: 0, phase: '' })
   const themedOffice = officeThemeView(() => office)
+  $effect(() => onSceneReady?.(!!view || failed))
   let previousResidents: ReadonlySet<string> | undefined
   $effect(() => {
     const layout = themedOffice()
@@ -84,6 +112,10 @@
           initialTime === undefined ? previousResidents : undefined,
         )
         current.setState(untrack(() => scene), initialTime)
+        if (initialTime === undefined && untrack(() => followOnArrival && !pendingFocus && !partId && !question)) {
+          // Apply this after filterPart initializes the full map.
+          pendingFocus = Object.keys(layout.world.rooms).find(id => layout.world.rooms[id].kind === 'office') ?? ''
+        }
         previousResidents = residentActorIds(layout)
         view = current
       })
@@ -97,17 +129,36 @@
     }
   })
   $effect(() => view?.setState(scene, at))
+  $effect(() => view?.setStaffLife(life && {
+    enabled: life.state.enabled, personalities: life.state.personalities, pairs: life.pairs,
+  }))
+  $effect(() => view?.setMascot(mascot))
+  $effect(() => { petStatus = status.mascot })
   let question = $derived(teamQuestion(scene.timeline, office))
-  $effect(() => view?.setTeamQuestion(question))
+  const motion = arrivalMotion(untrack(() => question))
+  $effect(() => view?.setTeamQuestion(followOnArrival && at === undefined ? motion(question) : question))
   $effect(() => view?.setPlaybackRate(playbackRate))
+  $effect(() => view?.setHighlights(highlights, shotPlaying))
   $effect(() => view?.setBubbles(bubbles))
   $effect(() => view?.select(selected))
   $effect(() => view?.setDark(dark))
   $effect(() => view?.setLighting(lightOverride || undefined))
   $effect(() => view?.filterPart(part?.id ?? ''))
+  let pendingFocus = $state('')
+  $effect(() => {
+    if (view && pendingFocus) {
+      view.focus(pendingFocus)
+      pendingFocus = ''
+    }
+  })
   export function focusFab() { view?.focusFab() }
-  export function focus(id: string) {
-    view?.focus(id)
+  export async function focus(id: string) {
+    if (id.startsWith('agent/') && part && !part.memberIds.includes(id)) {
+      partId = ''
+      await tick()
+    }
+    if (!view) pendingFocus = id
+    else view.focus(id)
   }
   let label = $derived(
     office.avatars[selected]?.displayName ??
@@ -157,6 +208,7 @@
 }} />
 
 <section class="site" class:has-activity={!!activity} aria-label="3D 현장">
+  <div class="scene-column">
   <div class="scene-view">
   {#if objectActions.length}
     <details class="object-actions" bind:this={objectMenu}>
@@ -179,7 +231,7 @@
     </select>
     {#if office.parts?.length}
       <div class="part-controls">
-        <select aria-label="파트 필터" bind:value={partId}>
+        <select aria-label="파트 필터" bind:value={partId} onchange={() => view?.interrupt()}>
           <option value="">전체 파트</option>
           {#each office.parts as option (option.id)}
             <option value={option.id}>{option.name}</option>
@@ -212,8 +264,15 @@
         aria-label="축소"
         onclick={() => view?.zoom(1 / 1.3)}>−</button
       >
+      {#if !trails.length && at === undefined}
+        <button class="standby" aria-label="자동 카메라" aria-pressed={auto}
+          title={auto ? '자동 카메라 끄기' : '다음 질문부터 자동 카메라 켜기'}
+          onclick={() => { auto = !auto; if (auto) visible = true }}>
+          <Icon name="camera" />
+        </button>
+      {/if}
     </div>
-    {#if selected && !activity}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
+    {#if selected && !activity && selected !== '@mascot'}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
         <b>{label}</b>{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {status.workLabel ?? ''} {phase}</small
@@ -224,8 +283,16 @@
     </div>
   {/if}
   </div>
+  {#if trails.length}
+    {#key trailSession}
+      <QuestionTrail {office} {trails} bind:auto bind:visible view={failed ? undefined : view}
+        currentLot={scene.timeline.at(-1)?.lot} replay={at !== undefined}
+        {startHighlights} {stopHighlights} {highlights} {openChat} {showEvidence} />
+    {/key}
+  {/if}
+  </div>
   {#if activity}
-    <AgentActivity actor={selected} {office} {activity} place={status.place} {phase} scenePhase={status.phase}
+    <AgentActivity actor={selected} {office} {life} {openStaff} {activity} place={status.place} {phase} scenePhase={status.phase}
       work={status.workLabel} motion={status.motion} suited={status.suited} {at} {password}
       close={closeActivity} select={selectAgent} {openChat} {showEvidence} {activityActions} />
   {/if}
@@ -233,10 +300,13 @@
 
 <style>
   .site { display: flex; }
+  .scene-column { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .standby { display: grid; place-items: center; padding: 0; }
+  .standby[aria-pressed=true] { color: white; background: var(--blue); }
   .scene-view { position: relative; flex: 1; min-width: 0; overflow: hidden; }
   @media (max-width: 767px) {
     :global(.workspace[data-tab='record']) .site.has-activity { display: contents; }
-    :global(.workspace[data-tab='record']) .scene-view { display: none; }
+    :global(.workspace[data-tab='record']) .scene-column { display: none; }
   }
   .object-actions {
     position: absolute;

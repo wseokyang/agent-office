@@ -3,7 +3,7 @@
   import type { PlacementReply } from './layout-placement.worker'
   import { furnitureLabels } from './place-labels'
   import { officeThemeView } from './office-theme.svelte'
-  import { apiUrl } from "./operations/routes"
+  import { apiUrl, selectedEngine } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
   import { assignPartDesks, catalogOffice } from '@agent-office/world/layout'
   import { partTeamMembers } from '@agent-office/world/part-team'
@@ -30,6 +30,9 @@
     removeItems,
     removeWindow,
     addSpace,
+    drawnBounds,
+    setItemPose,
+    nudgeItems,
     duplicateSpace,
     removeSpace,
     renameSpace,
@@ -81,6 +84,17 @@
     plan = $state(true)
   let layoutTool = $state<'preset' | 'oht' | 'wizard' | undefined>(untrack(()=>openWizard && writable ? 'wizard' : undefined))
   let kind = $state<SpaceKind>('meeting')
+  const spaceTool = 'draw-space'
+  let drawing = $derived(armed === spaceTool)
+  let withFurniture = $state(true)
+  let grid = $state(0.25)
+  let showGrid = $state(false)
+  let repeat = $state(false)
+  let heading = $state(0)
+  let turn = $state(90)
+  function quantize(n: number, free: boolean) {
+    return snap(free || !grid ? n : Math.round(n / grid) * grid, true)
+  }
   let spaces = $derived(spaceList(draft))
   let activeSpace = $derived(spaces.find((s) => s.id === room))
   let notice = $state('')
@@ -96,12 +110,14 @@
     saving = $state(false)
   let templates = $state.raw<Office>(initial),
     thumbnails = $state<Record<string, string>>({})
-  let hover = $state<{ point: Point; client: Point; message?: string; boxes: Bounds[] }>(),
+  let hover = $state<{ point: Point; client: Point; message?: string; boxes: Bounds[]; invalid?: boolean }>(),
     boundsPreview = $state<Bounds>()
   let placementPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
-  const groups = ['사무 가구', '마스코트', '시즌 장식', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
+  const officeGroups = ['사무 가구', '마스코트', '피규어', '시즌 장식']
+  const groups = [...officeGroups, 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   function category(i: Item) {
+    if (i.tags.includes('figure')) return '피규어'
     if (i.tags.includes('mascot')) return '마스코트'
     if (seasonalEntry(i)) return '시즌 장식'
     if (i.tags.includes('metrology')) return '계측'
@@ -151,7 +167,9 @@
   let visible = $derived(
     [...catalog.values()].filter(
       (i) =>
-        (group === cardGroup ? matchesCard(i) : category(i) === group || (group === '시즌 장식' && seasonalEntry(i))) && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
+        (group === cardGroup ? matchesCard(i) : category(i) === group ||
+          (group === '시즌 장식' && !i.tags.includes('figure') && seasonalEntry(i))) &&
+        (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
@@ -235,7 +253,8 @@
     const owner = draft.world.items[id].gateFor
     return selected.includes(id) || (!!owner && selected.includes(owner))
   }))
-  $effect(() => view?.highlight(highlighted, hover?.boxes))
+  $effect(() => view?.highlight(highlighted, hover?.boxes, hover?.invalid))
+  $effect(() => view?.setGrid?.(showGrid ? mode === 'items' ? grid : 0.25 : 0))
   $effect(() => {
     const v = view,
       rows = visible
@@ -286,12 +305,18 @@
     const b = spaceList(draft).find((s) => s.id === region)?.bounds
     if (b) view?.frame(b, plan)
   }
+  function fitSite() {
+    const floors = Object.values(draft.world.rooms).filter(r => !r.parent).map(r => r.bounds)
+    if (!floors.length) return
+    view?.frame([Math.min(...floors.map(b => b[0])), Math.min(...floors.map(b => b[1])),
+      Math.max(...floors.map(b => b[2])), Math.max(...floors.map(b => b[3]))], plan)
+  }
   function setGroup(g: string) {
     group = g
     armed = ''
     query = ''
     mode = 'items'
-    const zone = g === cardGroup ? motionCard?.zone : [groups[0], '마스코트', '시즌 장식'].includes(g) ? 'office' : 'cleanroom'
+    const zone = g === cardGroup ? motionCard?.zone : officeGroups.includes(g) ? 'office' : 'cleanroom'
     const tag = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
     const matchingBays = tag ? Object.entries(draft.world.bays).filter(([id, bay]) => id === tag || bay.tags?.includes(tag)) : []
     const bay = matchingBays.find(([id, bay]) => id === room || bay.room === room) ?? matchingBays[0]
@@ -357,6 +382,28 @@
     }, teams)
     focus()
   }
+  function toggleDrawing() {
+    cancelDrag()
+    notice = error = ''
+    if (drawing) { armed = ''; return }
+    armed = spaceTool
+    selected = []
+    mode = 'items'
+    // Leave room to draw an extension outside the existing floor.
+    if (kind === 'office' || kind === 'cleanroom') {
+      const bounds = activeSpace?.bounds
+      if (bounds) view?.frame([bounds[0]-16, bounds[1]-16, bounds[2]+16, bounds[3]+16], plan)
+    }
+    stage.focus({ preventScroll: true })
+  }
+  function cancelTool() {
+    // A pointer-up has committed the drag. A mode switch may discard previews
+    // but must not terminate the worker while it is validating that drop.
+    if (!applyingPlacement) clearPlacementWorker()
+    cancelDrag()
+    armed = ''
+    notice = ''
+  }
   function deleteSpace() {
     change(() => removeSpace(draft, room))
     focus()
@@ -403,10 +450,17 @@
     return reply
   }
   function applyResult(result: Placement) {
-    change(() => result.office)
+    const teams = result.teamId ? [...(pendingTeams.get(draft) ?? []), result.teamId] : undefined
+    change(() => result.office, teams)
+    if (result.spaceId) {
+      room = result.spaceId
+      armed = ''
+      selected = []
+      mode = 'walls'
+    }
     if (result.selection) {
       selected = result.selection
-      armed = ''
+      if (!repeat) armed = ''
     }
     notice = result.notice
   }
@@ -430,11 +484,23 @@
     else { notice = reply.message; error = '' }
   }
   function rotate(direction: number) {
-    const increment = selected.some(id => draft.world.items[id].capabilities.includes('gown')) ? 15 : 90
+    if (armed && !drawing) {
+      heading = (heading + direction * turn + 360) % 360
+      cancelDrag()
+      return
+    }
+    const increment = selected.some(id => draft.world.items[id].capabilities.includes('gown')) ? 15 : turn
     if (selected.length) {
       change(() => resolveRotateItems(draft, selected, direction * increment))
       if (error) { notice = error; error = '' }
     }
+  }
+  function applyPose(e: SubmitEvent) {
+    e.preventDefault()
+    if (!selectedItem) return
+    const data = new FormData(e.currentTarget as HTMLFormElement)
+    const coords = ['x', 'z', 'yaw'].map(key => Number(data.get(key)))
+    change(() => setItemPose(draft, selected[0], coords[0], coords[1], coords[2]))
   }
   function remove() {
     if (selected.length) change(() => removeItems(draft, selected))
@@ -456,13 +522,10 @@
     )
       return
     if (e.key === 'Escape') {
-      clearPlacementWorker()
-      armed = ''
-      hover = undefined
-      cancelDrag()
+      cancelTool()
       return
     }
-    if (!editEnabled || drag) return
+    if (!editEnabled || drag || drawing) return
     const mod = e.metaKey || e.ctrlKey,
       key = e.key.toLowerCase()
     if (mode === 'walls' && mod && key === 'd' && activeSpace?.kind !== 'fab-group') createSpace(true)
@@ -485,6 +548,14 @@
           dz: key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0 })
       } else return
     }
+    else if (mode === 'items' && selected.length && !armed && !mod && key.startsWith('arrow') &&
+      stage.contains(e.target as Node)) {
+      const step = e.shiftKey ? 1 : e.altKey ? 0.01 : grid || 0.01
+      change(() => nudgeItems(draft, selected, [
+        key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+        key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0,
+      ]))
+    }
     else if (mod && key === 'd') copy()
     else if (!mod && key === 'r') rotate(e.shiftKey ? -1 : 1)
     else if (key === 'delete' || key === 'backspace') remove()
@@ -501,8 +572,10 @@
       const teamIds = pendingTeams.get(next) ?? []
       if (teamIds.length) {
         const names = next.parts.filter(p => teamIds.includes(p.id)).map(p => p.name)
-        if (!confirm(names.join(', ') + '에 리더를 포함한 기본 팀을 만드시겠습니까? 에이전트 파일 ' +
-          teamIds.length * 5 + '개와 배치를 함께 저장합니다.')) return
+        const note = selectedEngine() === 'opencode'
+          ? '에이전트 파일 ' + teamIds.length * 5 + '개와 배치를 함께 저장합니다.'
+          : '현장에 표시할 직원과 배치만 저장합니다. 외부 엔진의 인원이나 설정은 바뀌지 않습니다.'
+        if (!confirm(names.join(', ') + '에 리더를 포함한 기본 팀을 만드시겠습니까? ' + note)) return
         reset(await saveTeams(next, teamIds))
       } else {
         await saveOffice(next)
@@ -604,16 +677,25 @@
   }
   function requestAt(p: Point, free: boolean, type: string, d?: Drag): PlacementRequest | undefined {
     if (!d || d.kind === 'place') {
+      if (type === spaceTool) {
+        const point = ([x,z]: Point): Point => [quantize(x, free), quantize(z, free)]
+        return { kind: 'space', id: room, space: kind, drawing: {
+          start: point(d?.start ?? p), end: d?.moving ? point(p) : undefined,
+          seats: kind === 'work' && createTeam ? 5 : 0,
+          empty: !withFurniture,
+        } }
+      }
       const template = catalog.get(type)
-      if (template) return { kind: 'place', template, free, point: [snap(p[0], free), snap(p[1], free)] }
+      if (template) return { kind: 'place', template, free: true, yaw: heading,
+        point: [quantize(p[0], free), quantize(p[1], free)] }
       return
     }
     if (d.kind === 'resize') return { kind: 'resize', id: room, bounds: proposed(d, p, free) }
     const dx = p[0] - d.start[0], dz = p[1] - d.start[1]
     if (d.kind === 'move') {
       const primary = draft.world.items[d.ids[0]]
-      if (primary) return { kind: 'move', ids: d.ids, free,
-        dx: snap(primary.pose[0] + dx, free) - primary.pose[0], dz: snap(primary.pose[2] + dz, free) - primary.pose[2] }
+      if (primary) return { kind: 'move', ids: d.ids, free: true,
+        dx: quantize(primary.pose[0] + dx, free) - primary.pose[0], dz: quantize(primary.pose[2] + dz, free) - primary.pose[2] }
       return
     }
     return { kind: d.kind, id: d.kind === 'room' ? room : windowId,
@@ -625,21 +707,31 @@
     if (!p) return
     const request = requestAt(p, e.altKey, type, drag)
     if (!request) return
-    const version = previewVersion, source = draft
+    const version = ++previewVersion, source = draft
+    const rect = stage.getBoundingClientRect()
+    const client: Point = [
+      Math.max(4, Math.min(rect.width - 175, e.clientX - rect.left + 10)),
+      Math.max(4, Math.min(rect.height - 52, e.clientY - rect.top + 12)),
+    ]
+    const requested = request.kind === 'space' && request.space !== 'gowning' ? drawnBounds(request.space, request.drawing) : undefined
+    // Ground projection is cheap. Show the exact drag immediately, even when
+    // path validation is still running for the preceding pointer position.
+    if (requested) {
+      boundsPreview = requested
+      placementPreview = undefined
+      hover = { point: p, boxes: [requested], client, message: '위치 확인 중…' }
+    }
     const reply = await requestPlacement(request)
     if (!reply || version !== previewVersion || source !== draft || !editEnabled) return
     const result = 'result' in reply ? reply.result : undefined
-    const message = 'message' in reply ? reply.message : result?.previewMessage
-    boundsPreview = result?.roomBounds
+    const message = 'message' in reply ? reply.message : result?.previewMessage || (result?.spaceId && result.notice) || undefined
+    boundsPreview = result?.roomBounds ?? requested
     placementPreview = result?.office
-    const rect = stage.getBoundingClientRect()
     hover = {
       point: result?.point ?? p,
-      boxes: result?.boxes ?? [],
-      client: [
-        Math.max(4, Math.min(rect.width - 175, e.clientX - rect.left + 10)),
-        Math.max(4, Math.min(rect.height - 52, e.clientY - rect.top + 12)),
-      ],
+      boxes: result?.boxes ?? (requested ? [requested] : []),
+      client,
+      invalid: !result,
       message,
     }
   }
@@ -668,6 +760,7 @@
   const mime = 'application/x-agent-office-item'
   function dragStart(e: DragEvent, i: Item) {
     if (!editEnabled || !e.dataTransfer) return
+    if (armed !== i.type) heading = 0
     armed = i.type
     mode = 'items'
     error = ''
@@ -714,7 +807,7 @@
     renaming = ''
   }
   function openName(e: MouseEvent) {
-    if (mode === 'windows') return
+    if (mode === 'windows' || armed) return
     if ((e.target as HTMLElement).closest('button,input')) return
     const id = view?.pick(e.clientX, e.clientY)
     if (id) rename(id)
@@ -750,7 +843,7 @@
     if (!view) return
     if (mode === 'walls' && roomBounds && activeSpace?.kind !== 'fab-group')
       return view.screen((roomBounds[0] + roomBounds[2]) / 2, roomBounds[1], 0)
-    if (mode === 'items' && selectedItem) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
+    if (mode === 'items' && selectedItem && !armed) return view.screen(selectedItem.pose[0], selectedItem.pose[2], 2)
   })
   let movePoint = $derived.by(() => {
     void cameraVersion
@@ -833,15 +926,28 @@
       </select></label
     >
     <div class="seg">
-      <button class:current={mode === 'items'} onclick={() => (mode = 'items')}>가구·설비</button><button
+      <button class:current={mode === 'items'} onclick={() => { mode = 'items'; cancelTool() }}>가구·설비</button><button
         class:current={mode === 'walls'}
         onclick={() => {
           mode = 'walls'
-          armed = ''
+          cancelTool()
           focus()
         }}>벽·모서리</button
       >
       <button class:current={mode === 'windows'} onclick={editWindows}>창문</button>
+    </div>
+    {#if mode === 'items'}
+      <label>배치 간격
+        <select bind:value={grid} onchange={cancelDrag}>
+          <option value={0.25}>25 cm</option><option value={0.1}>10 cm</option>
+          <option value={1}>1 m</option><option value={0}>자유</option>
+        </select>
+      </label>
+    {/if}
+    {#if plan}<label class="grid-option"><input type="checkbox" bind:checked={showGrid} />격자 표시</label>{/if}
+    <div class="seg">
+      <button onclick={fitSite}>전체 보기</button>
+      <button disabled={!activeSpace} onclick={() => focus()}>구역 맞춤</button>
     </div>
     <div class="seg">
       <button
@@ -880,14 +986,23 @@
       {/if}
       <div class="space-tools">
         <label
-          ><span class="small">공간 종류</span><select aria-label="추가할 공간 종류" bind:value={kind}>
+          ><span class="small">공간 종류</span><select aria-label="추가할 공간 종류" bind:value={kind}
+            onchange={cancelTool}>
             {#each Object.entries(spaceKinds) as [value, name]}<option {value}>{name}</option>{/each}
           </select></label
         >
         {#if kind === 'work'}<label class="team-option">
-          <input type="checkbox" bind:checked={createTeam} disabled={!editEnabled} />기본 팀 구성 (5명)
+          <input type="checkbox" bind:checked={createTeam} onchange={cancelDrag} disabled={!editEnabled} />기본 팀 구성 (5명)
         </label>{/if}
-        <button disabled={!editEnabled} onclick={() => createSpace()}>{kind === 'work' ? '새 파트 추가' : '공간 추가'}</button>
+        {#if drawing && ['lounge', 'meeting', 'archive', 'analysis'].includes(kind)}
+          <label class="team-option"><input type="checkbox" bind:checked={withFurniture} onchange={cancelDrag} />기본 가구 포함</label>
+        {/if}
+        <button disabled={!editEnabled} class:active={drawing} aria-pressed={drawing} onclick={toggleDrawing}>
+          {drawing ? '위치 지정 취소' : '위치 지정'}
+        </button>
+        {#if !drawing}
+          <button disabled={!editEnabled} onclick={() => createSpace()}>{kind === 'work' ? '새 파트 추가' : '공간 추가'}</button>
+        {/if}
       </div>
       <label
         ><span class="small">분류</span><select
@@ -900,7 +1015,10 @@
         </select></label
       >
       <input placeholder="이름으로 찾기" aria-label="설비 찾기" bind:value={query} />
-      {#if selectedItem && seasonalEntry(selectedItem)}
+      {#if group === '피규어'}
+        <p class="figure-hint">탁상용은 책상이나 테이블에, 전시용은 빈 바닥에 끌어 놓으세요. 배치한 뒤 크기와 방향을 조절할 수 있습니다.</p>
+      {/if}
+      {#if selectedItem && seasonalEntry(selectedItem) && !selectedItem.tags.includes('figure')}
         <label>표시 시기
           <select disabled={!editEnabled} value={selectedItem.seasonVisibility ?? (seasonalEntry(selectedItem)?.season === 'default' ? 'always' : 'season')}
             onchange={(e) => {
@@ -912,6 +1030,8 @@
             <option value="season">해당 계절 테마일 때만</option><option value="always">항상</option>
           </select>
         </label>
+      {/if}
+      {#if selectedItem && seasonalEntry(selectedItem)}
         <label>크기 배율<input type="number" min="0.1" step="0.1" disabled={!editEnabled}
           value={selectedItem.scale?.[0] ?? 1}
           onchange={(e) => { const value = e.currentTarget.valueAsNumber; change(() => scaleSeasonalItem(draft, selected[0], value)) }} /></label>
@@ -921,6 +1041,7 @@
           {@const thumbnail = seasonalEntry(i) ? '/assets/seasons/' + i.type + '.webp' : thumbnails[i.type]}
           <button
             class:seasonal={group === '시즌 장식'}
+            class:figure={i.tags.includes('figure')}
             class:active={armed === i.type}
             disabled={!editEnabled}
             draggable={editEnabled}
@@ -928,10 +1049,13 @@
             ondragstart={(e) => dragStart(e, i)}
             ondragend={() => {
               cancelDrag()
-              armed = ''
+              if (!repeat) armed = ''
             }}
             onclick={() => {
+              cancelDrag()
+              heading = 0
               armed = armed === i.type ? '' : i.type
+              selected = []
               mode = 'items'
               error = ''
             }}
@@ -947,6 +1071,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_static_element_interactions -->
       <div
         class="stage"
+        class:drawing
         bind:this={stage}
         role="group"
         aria-label="배치 지도"
@@ -966,6 +1091,9 @@
         }}
       >
         <div class="surface" bind:this={siteHost}></div>
+        {#if drawing}
+          <span class="draw-tip">{spaceKinds[kind]} · {kind === 'gowning' ? '공유 벽 선택' : '클릭 또는 대각선 드래그'}</span>
+        {/if}
         {#each windowMarkers as marker (marker.id)}
           <button class="window-marker" data-window={marker.id}
             aria-label={'창문 선택 · ' + marker.label} aria-pressed={windowId === marker.id}
@@ -1043,7 +1171,7 @@
             style:left={hover.client[0] + 'px'}
             style:top={hover.client[1] + 'px'}
           >
-            {#if mode === 'walls' && roomBounds}{metres(roomBounds[2] - roomBounds[0])} × {metres(
+            {#if (mode === 'walls' || (drawing && boundsPreview)) && roomBounds}{metres(roomBounds[2] - roomBounds[0])} × {metres(
                 roomBounds[3] - roomBounds[1],
               )} m
             {:else}X {metres(hover.point[0])} · Z {metres(hover.point[1])} m{/if}
@@ -1058,7 +1186,22 @@
       </div>
       {#if notice}<div class="warning" role="status">{notice}</div>{/if}
       <div class="inspector">
-        {#if mode === 'windows'}
+        {#if drawing}
+          <strong>{spaceKinds[kind]} 위치 지정</strong>
+          <span>{kind === 'gowning' ? '사무실과 팹이 맞닿는 벽을 누르세요.' :
+            '한 번 누르면 기본 크기로 놓고, 대각선으로 끌면 원하는 크기로 그립니다.'}</span>
+          <button onclick={cancelTool}>취소</button>
+        {:else if armed && catalog.has(armed)}
+          <strong>{catalog.get(armed)?.label}</strong>
+          {#if !catalog.get(armed)?.capabilities.includes('gown')}
+            <select aria-label="회전 간격" bind:value={turn}>
+              {#each [90,45,15,5,1] as angle}<option value={angle}>{angle}°</option>{/each}
+            </select>
+            <button title="R / Shift+R" disabled={!editEnabled} onclick={() => rotate(1)}>회전 · {heading}°</button>
+          {/if}
+          <label><input type="checkbox" bind:checked={repeat} />연속 배치</label>
+          <button onclick={cancelTool}>배치 종료</button>
+        {:else if mode === 'windows'}
           {#if selectedWindow}
             <strong>{selectedWindow.auto ? '자동 창문' : '사용자 창문'}</strong>
             <span>{windowLabel(selectedWindow)}</span>
@@ -1114,21 +1257,39 @@
                 selectedItem.pose[3],
               )}°</span
             >{/if}
+          {#if selected.length && !selected.some(id => draft.world.items[id]?.capabilities.includes('gown'))}
+            <select aria-label="회전 간격" bind:value={turn}>
+              {#each [90,45,15,5,1] as angle}<option value={angle}>{angle}°</option>{/each}
+            </select>
+          {/if}
           <button title="R / Shift+R" disabled={!editEnabled || !selected.length} onclick={() => rotate(1)}
             >회전</button
           >
           <button disabled={!editEnabled || !selected.length} onclick={copy}>복제</button>
           <button disabled={!editEnabled || !selected.length} onclick={remove}>삭제</button>
+          {#if selectedItem && !selectedItem.gateFor}
+            <details class="exact-pose">
+              <summary>좌표 입력</summary>
+              <form onsubmit={applyPose}>
+                <label>X (m)<input name="x" type="number" step="any" required value={selectedItem.pose[0]} /></label>
+                <label>Z (m)<input name="z" type="number" step="any" required value={selectedItem.pose[2]} /></label>
+                <label>회전 (°)<input name="yaw" type="number" step="any" required value={selectedItem.pose[3]} /></label>
+                <button class="primary" disabled={!editEnabled}>좌표 적용</button>
+              </form>
+            </details>
+          {/if}
         {/if}
       </div>
       <p class="hint">
-        {mode === 'windows'
+        {drawing
+          ? '새 바닥은 기존 바닥에 연결됩니다. 방은 빈 곳에 그리세요. Esc로 취소합니다.'
+          : mode === 'windows'
           ? '창문을 끌거나 선택 후 방향키로 옮기세요. 옮기거나 삭제한 창문은 자동 배치에서 제외됩니다.'
           : mode === 'walls'
           ? activeSpace?.kind === 'fab-group'
             ? '영역 이동을 끌거나 방향키로 연결된 FAB를 함께 옮기세요.'
             : '벽 중앙이나 모서리를 끌어 방 크기를 바꾸세요.'
-          : '카탈로그에서 끌어 놓으세요. Shift로 다중 선택, Alt로 자유 배치합니다.'}
+          : '카탈로그에서 끌어 놓으세요. Shift로 다중 선택, Alt로 자유 배치, 방향키로 이동합니다.'}
       </p>
     </div>
   </div>
@@ -1152,7 +1313,8 @@
   {/if}
   <footer>
     <span role="status" class:bad={!!error}
-      >{error || (applyingPlacement ? '배치 위치를 찾는 중…' : dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' : '0.25 m 격자')}</span
+      >{error || (applyingPlacement ? '배치 위치를 찾는 중…' : dirty ? '저장하지 않은 배치' : saved ? '배치를 저장했습니다.' :
+        mode !== 'items' ? '0.25 m 격자' : grid ? grid + ' m 격자' : '자유 배치')}</span
     >
     {#if dirty && office !== base}<button
         onclick={() => {
@@ -1173,6 +1335,7 @@
 <style>
   .team-option { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
   .team-option input { width: auto; }
+  .grid-option { font-size: 13px; }
   .space-tools {
     display: grid;
     gap: 5px;
@@ -1312,6 +1475,9 @@
     min-height: 88px;
     overflow-wrap: anywhere;
   }
+  .figure-hint { margin: 4px 0 8px; color: var(--soft); font-size: 12px; line-height: 1.55; word-break: keep-all; }
+  .tiles button.figure { padding: 8px 3px; gap: 6px; }
+  .tiles button.figure img { height: 104px; }
   .tiles button:disabled {
     opacity: 0.85;
   }
@@ -1331,6 +1497,25 @@
     touch-action: none;
     background: var(--scene);
   }
+  .drawing :global(canvas) { cursor: crosshair; }
+  .draw-tip {
+    position: absolute;
+    top: 9px;
+    left: 9px;
+    max-width: calc(100% - 64px);
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    pointer-events: none;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .exact-pose summary { cursor: pointer; padding: 6px; }
+  .exact-pose[open] { flex-basis: 100%; }
+  .exact-pose form { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 6px; }
+  .exact-pose input { width: 7em; }
   .surface,
   .guides {
     position: absolute;
@@ -1462,6 +1647,10 @@
     font-size: 18px;
     width: 34px;
     padding: 2px;
+  }
+  @media (min-width: 751px) {
+    aside { contain: size; overflow: auto; }
+    .tiles { flex: 1; min-height: 112px; max-height: none; }
   }
   .inspector {
     background: var(--paper);

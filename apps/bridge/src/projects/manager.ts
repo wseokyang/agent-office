@@ -86,10 +86,10 @@ export class Projects {
     }
     return slot
   }
-  async start() {
+  async start(otherEngines = false) {
     // Preserve the single-project startup check. A registered fleet can serve healthy
     // locations while an unavailable upstream reconnects in the background.
-    if (this.slots.size === 1) await this.connect(this.slots.get('default')!)
+    if (!otherEngines && this.slots.size === 1) await this.connect(this.slots.get('default')!)
     const retry = () => {
       for (const slot of this.slots.values())
         if (!slot.runtime && !slot.opening) void this.connect(slot).catch(() => {})

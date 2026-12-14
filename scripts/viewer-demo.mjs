@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { OpenCodeClient } from '@agent-office/opencode-adapter'
 import { isolatedChildEnv, opencodeBinary, spawnOpenCode, stopChild } from './opencode-process.mjs'
 import { startBridge } from '../apps/bridge/dist/startup.js'
+import { fromEnvironment } from '../apps/bridge/dist/engines/config.js'
 import { demoTeamReply } from './demo-team-model.mjs'
 import { installDemoTeams } from '../apps/bridge/dist/demo-teams.js'
 import { demoServer } from '../opencode/demo/mcp-demo.mjs'
@@ -164,7 +165,7 @@ async function respond(req, res, selectTool, finalText) {
 export async function startDemo(
   adminPassword = process.env.AGENT_OFFICE_ADMIN_PASSWORD,
   { settings = false, signal, selectTool, finalText, testPorts, upstreamOnly = false, partTeams = true,
-    ephemeral = false, staticDir, toolDelayMs } = {},
+    ephemeral = false, staticDir, toolDelayMs, connectors } = {},
 ) {
   const ports = ephemeral ? {} : testPorts ?? (await choosePorts())
   const dir = await mkdtemp(join(process.env.AGENT_OFFICE_CONTRACT_STATE_DIR ?? tmpdir(), 'viewer-'))
@@ -318,7 +319,7 @@ export async function startDemo(
     )
     if (!upstreamOnly) {
       bridge = await startBridge(
-        { url, project, password, adminPassword, plugin: settings, staticDir },
+        { url, project, password, adminPassword, plugin: settings, staticDir, connectors, stateDir:dir },
         host,
         ports.bridge ?? 0,
       )
@@ -369,7 +370,9 @@ if (import.meta.main) {
       void demo?.close()
     })
   try {
-    demo = await startDemo(process.env.AGENT_OFFICE_ADMIN_PASSWORD, { settings: true, signal: stop.signal })
+    demo = await startDemo(process.env.AGENT_OFFICE_ADMIN_PASSWORD, {
+      settings: true, signal: stop.signal, connectors: fromEnvironment(process.env),
+    })
     console.log('현장 ' + demo.url)
     if (!demo.adminPassword) console.log('AGENT_OFFICE_ADMIN_PASSWORD가 설정되지 않아 읽기 전용입니다.')
     for (const child of demo.children)

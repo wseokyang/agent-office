@@ -36,13 +36,14 @@ export class WorkBubbles {
     }
     if (!entries.length) this.dispose()
   }
-  update(people: People, camera: Camera, at?: number) {
+  update(people: People, camera: Camera, at?: number, focus?: string) {
     if (!this.recent.size && !this.buttons.size) return
     const now = Date.now(),
       w = this.host.clientWidth,
       h = this.host.clientHeight
     const candidates: Bubble[] = []
     for (const [id, actor] of people.actors) {
+      if (focus !== undefined && id !== focus) continue
       if (!actor.model.object.parent || !actor.model.object.visible) continue
       const latest = this.recent.get(id)
       const job = this.jobs.get(actor.current)

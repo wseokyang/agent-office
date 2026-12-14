@@ -1,5 +1,6 @@
 // Browser-safe geometry and display contracts. Migration and file access stay in the bridge.
 export type * from './types.js'
+export * from './life.js'
 export * from './motion-cards.js'
 export type { Assignment, SceneSnapshot } from './projection.js'
 export { deriveNavigation } from './paths.js'

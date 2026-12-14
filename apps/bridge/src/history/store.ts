@@ -20,6 +20,7 @@ import {
 import { resolve } from 'node:path'
 import type { Step } from '@agent-office/opencode-adapter'
 import { createInterpreter, type Office } from '@agent-office/world'
+import { officePairs } from '@agent-office/world/scene'
 import { aggregate, sessionOf } from '../reports/aggregate.js'
 import { markdownReport } from '../reports/markdown.js'
 import { statistics, toolCalls, type Group } from '../reports/stats.js'
@@ -100,6 +101,7 @@ export class HistoryStore {
   private oldest = ''
   private sorted?: HistoryStep[]
   private callCache?: { office: Office; calls: ReturnType<typeof toolCalls> }
+  private pairCache?: { office: Office; count: number; pairs: ReturnType<typeof officePairs> }
   private publicText = true
   private shareFrom = 0
   private privacyEpoch = 0
@@ -185,6 +187,7 @@ export class HistoryStore {
   private invalidate() {
     this.sorted = undefined
     this.callCache = undefined
+    this.pairCache = undefined
   }
   get retentionDays() {
     return this.days
@@ -362,6 +365,14 @@ export class HistoryStore {
     if (!this.callCache || this.callCache.office !== office)
       this.callCache = { office, calls: toolCalls(steps, office) }
     return this.callCache.calls
+  }
+  staffPairs() {
+    const steps = this.steps(), office = this.office()
+    // Chronological appends extend the existing sorted array in place. Other
+    // changes (deletion, retention, privacy and backfill) invalidate the cache.
+    if (!this.pairCache || this.pairCache.office !== office || this.pairCache.count !== steps.length)
+      this.pairCache = { office, count: steps.length, pairs: officePairs(steps, office) }
+    return this.pairCache.pairs
   }
   stats(from = this.cutoff(), to = this.now() + 1, group: Group = 'detail', equipment?: string,
     { server, tool }: { server?: string; tool?: string } = {}) {

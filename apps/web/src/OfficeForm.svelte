@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { projectLink } from './operations/routes'
+  import { projectLink, selectedEngine } from './operations/routes'
   import { untrack } from 'svelte'
   import { renameSpace } from '@agent-office/world/decor'
   import type { Office } from '@agent-office/world/scene'
@@ -141,6 +141,9 @@
           bind:checked={draft.display.shareText}
         /></label
       >
+      {#if selectedEngine() !== 'opencode'}
+        <p>이 설정은 현장에서 직접 보낸 질문과 답변에 적용됩니다. 외부에서 받은 활동에는 대화 원문이 없습니다.</p>
+      {/if}
       <p>
         {draft.display.shareText
           ? '방문자에게 대화가 공개됩니다.'
