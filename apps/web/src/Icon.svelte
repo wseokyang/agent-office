@@ -1,6 +1,9 @@
 <script lang="ts">
   let { name, size = 17 }: { name: string; size?: number } = $props()
   const paths: Record<string, string> = {
+    camera: 'M4 7h3l2-3h6l2 3h3v13H4z M16 13a4 4 0 1 0-8 0 4 4 0 1 0 8 0',
+    route: 'M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M7 6h10a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h10 M21 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+    movie: 'M3 4h18v16H3z M3 8h18 M8 4 6 8 M14 4l-2 4 M20 4l-2 4 M10 11l5 3-5 3z',
     help: 'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18z M9.5 9a2.5 2.5 0 0 1 5 .3c0 2-2.5 2.3-2.5 4.2 M12 16.5h.01',
     close: 'm6 6 12 12 M18 6 6 18',
     report:'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h6',

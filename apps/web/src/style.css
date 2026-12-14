@@ -897,6 +897,22 @@ dialog select {
   transition: opacity .18s;
 }
 .work-bubble[data-visible='true'] { opacity: 1; pointer-events: auto; }
+.canvas .question-tag {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
+  background: #122f42;
+  color: #fff;
+  min-height: 26px;
+  border: 1px solid #ffffffcc;
+  border-left: 5px solid var(--parcel);
+  border-radius: 7px;
+  padding: 3px 6px;
+  font: 600 11px/1.3 'IBM Plex Sans KR', sans-serif;
+  letter-spacing: .035em;
+  box-shadow: 0 2px 5px #1935483d;
+}
+.canvas .question-tag:hover { background: #214b63; }
 @media (prefers-reduced-motion: reduce) {
   .work-bubble { transition: none; }
 }

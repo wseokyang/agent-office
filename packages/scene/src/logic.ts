@@ -24,6 +24,7 @@ export function workAnimation(assignment: Assignment, seated: boolean, place = a
   return seated ? 'typing' : 'operate_panel'
 }
 export function workProp(clip?: string) {
+  if (clip?.endsWith('coffee_drink')) return 'coffee-cup'
   return clip?.endsWith('take_notes') || clip === 'clipboard_check' ? 'clipboard' : null
 }
 export function suitAt(time: number, duration: number, frame?: number) {

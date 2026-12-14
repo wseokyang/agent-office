@@ -227,4 +227,4 @@ export function createEditorView(host: HTMLElement, changed: () => void, onFailu
     },
   }
 }
-export type EditorView = ReturnType<typeof createEditorView>
+export type EditorView = ReturnType<typeof createEditorView> & { setGrid?: (metres: number) => void }

@@ -451,6 +451,9 @@
     }
     theme()
     mq.addEventListener('change', theme)
+    // A desktop sidebar must not turn into an open modal over a mobile replay.
+    const compact = matchMedia('(max-width: 959px)')
+    compact.addEventListener('change', closeMobile)
     function pop() {
       objectPanel = undefined
       path = currentPath()
@@ -493,6 +496,7 @@
       clearTimeout(timer)
       clearTimeout(refreshTimer)
       mq.removeEventListener('change', theme)
+      compact.removeEventListener('change', closeMobile)
       document.removeEventListener('close', offerCurrentTour, true)
       document.removeEventListener('click', localLink)
       window.removeEventListener('popstate', pop)
@@ -1057,6 +1061,8 @@
               {pick}
               {bubbles}
               {bubbleClick}
+              trailSession={fresh || linkStatus || themeMenu ? undefined : active}
+              startHighlights={(root, lot) => navigate(replayPath(root, lot) + (lot ? '&' : '?') + 'highlights=1')}
               openChat={(session, row, fallback) => void revealChat(session, row, '', fallback)}
               {showEvidence}
               {activityActions}

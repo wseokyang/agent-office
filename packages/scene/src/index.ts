@@ -10,7 +10,10 @@ import { recentBubble, WorkBubbles, type Bubble } from './bubbles.js'
 export type { Bubble } from './bubbles.js'
 import type { TeamActivity, TeamQuestion } from './team-activity.js'
 export type { TeamActivity, TeamQuestion } from './team-activity.js'
+export type { QuestionCue } from './interaction.js'
 import { People } from './people.js'
+import { QuestionCarrier } from './question-carrier.js'
+import type { QuestionCue } from './interaction.js'
 import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
 
 export interface SceneStatus {
@@ -148,6 +151,33 @@ export function createScene(
     const actor = people.actors.get(id)
     return actor ? (actor.model.object.parent ? actor.model.object : undefined) : site.entities.get(id)
   }
+  const carrier = new QuestionCarrier(host, object, people.meeting?.table,
+    id => people.attending(id) ? site.queryPods.get(id) : undefined)
+  scene.add(carrier.group)
+  let director: (() => void) | undefined
+  let cue: QuestionCue | undefined
+  let shot: { playing: boolean; elapsed: number; dt: number } | undefined
+  function interrupt() {
+    const notify = director
+    director = undefined
+    notify?.()
+  }
+  const shift = new T.Vector3()
+  function direct(dt: number) {
+    if (!director || !cue || !carrier.group.visible) return
+    // Frame people closely, and widen for exchanges and equipment. Keep the
+    // viewer's orbit direction and use wall time even when replay is paused.
+    const span = carrier.frame(shift, host.clientWidth / host.clientHeight)
+    const desired = clampTarget((camera.top - camera.bottom) / span, controls.minZoom, controls.maxZoom)
+    const ease = reduced.matches ? 1 : 1 - Math.exp(-dt * 4.8)
+    shift.sub(controls.target).multiplyScalar(ease)
+    controls.target.add(shift)
+    camera.position.add(shift)
+    if (Math.abs(camera.zoom - desired) > .0001) {
+      camera.zoom += (desired - camera.zoom) * ease
+      camera.updateProjectionMatrix()
+    }
+  }
   function size() {
     const w = host.clientWidth,
       h = host.clientHeight
@@ -282,6 +312,7 @@ export function createScene(
   )
   controls.addEventListener('start', () => {
     following = false
+    interrupt()
   })
   canvas.addEventListener(
     'pointermove',
@@ -307,14 +338,19 @@ export function createScene(
     (e) => {
       if (start && !drag && e.button === 0) {
         aimPointer(e.clientX, e.clientY)
-        const id = pick(false)
-        if (id || selected.startsWith('agent/')) onPick(id)
+        ray.setFromCamera(pointer, camera)
+        if (carrier.group.visible && ray.intersectObject(carrier.parcel, true).length) carrier.tag.click()
+        else {
+          const id = pick(false)
+          if (id || selected.startsWith('agent/')) onPick(id)
+        }
       }
       start = undefined
     },
     opts,
   )
   const zoom = (factor: number) => {
+    interrupt()
     camera.zoom = clampTarget(camera.zoom * factor, controls.minZoom, controls.maxZoom)
     camera.updateProjectionMatrix()
   }
@@ -335,6 +371,7 @@ export function createScene(
           ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1,
         )
       } else return
+      interrupt()
       camera.position.copy(controls.target).add(offset)
       controls.update()
       e.preventDefault()
@@ -342,6 +379,7 @@ export function createScene(
     opts,
   )
   function focus(id: string) {
+    interrupt()
     const region = office.world.rooms[id]?.bounds ?? office.world.bays[id]?.bounds
     if (region) {
       frame(region)
@@ -375,10 +413,20 @@ export function createScene(
       lastTime = time
       return
     }
-    const dt = replayTime !== undefined ? 0 : Math.min(0.25, (time - (lastTime || time)) / 1000)
+    const frameTime = Math.max(0, (time - (lastTime || time)) / 1000)
+    const realDt = Math.min(0.25, frameTime)
+    const dt = replayTime !== undefined ? 0 : realDt
     lastTime = time
     const stationary = reduced.matches || replayTime !== undefined
-    const passages = people.update(dt, stationary, replayTime !== undefined, questionClock(), reduced.matches)
+    // Keep the native replay cursor frozen during a highlight. Only gestures,
+    // the visual carrier and camera run on the shot's own clock.
+    if (shot) {
+      shot.dt = shot.playing ? realDt : 0
+      if (shot.playing) shot.elapsed += frameTime
+      else if (!shot.elapsed) shot.elapsed = 1.8
+    }
+    const passages = people.update(dt, stationary, replayTime !== undefined, questionClock(), reduced.matches,
+      reduced.matches ? undefined : shot)
     for (const [id, gate] of site.gates) gate.update(people.openGates.has(id), dt, stationary)
     for (const [id, lock] of site.locks) {
       const passage = passages.get(id)
@@ -386,6 +434,8 @@ export function createScene(
     }
     site.monitors.update(replayTime ?? time, reduced.matches)
     site.update(dt, stationary, state.lights, attending)
+    carrier.update(time, reduced.matches || (replayTime !== undefined && !director), camera, shot?.elapsed)
+    direct(realDt)
     const entity = object(selected)
     ring.visible = !!entity
     if (entity) {
@@ -462,10 +512,29 @@ export function createScene(
         (1 - projected.y) * 0.5 * host.clientHeight + (people.actors.has(selected) ? 18 : -32) + 'px',
       )
     }
-    bubbles.update(people, camera, replayTime)
+    // Keep the briefing board and the person in the current shot readable.
+    bubbles.update(people, camera, replayTime, director && cue && (cue.kind === 'complete' ? '' : cue.actor))
+    carrier.positionTag(camera)
     renderer.render(scene, camera)
   })
   return {
+    setHighlights(enabled: boolean, playing: boolean) {
+      if (!enabled) shot = undefined
+      else if (shot) shot.playing = playing
+      else shot = { playing, elapsed: 0, dt: 0 }
+    },
+    setInteractions(events: readonly QuestionCue[]) {
+      people.setInteractions(events)
+      site.monitors.setBriefing(people.meeting?.screen, events)
+    },
+    setQuestionTrail(next?: QuestionCue, peek?: () => void, onManual?: () => void) {
+      if (shot && cue?.id !== next?.id) shot.elapsed = 0
+      cue = next
+      director = next && onManual
+      if (director) following = false
+      carrier.set(next, peek)
+    },
+    interrupt,
     setPlaybackRate(rate: number) {
       if (playbackRate === rate) return
       anchorTime = questionClock()
@@ -507,6 +576,7 @@ export function createScene(
       focus(job.actor)
     },
     select(id: string) {
+      if (id && id !== selected) interrupt()
       selected = id
       following = false
     },
@@ -518,6 +588,7 @@ export function createScene(
     },
     focus,
     focusFab() {
+      interrupt()
       const floors = Object.values(office.world.rooms).filter(room => room.kind === 'cleanroom' && !room.parent)
       if (floors.length) frame([
         Math.min(...floors.map(r => r.bounds[0])), Math.min(...floors.map(r => r.bounds[1])),
@@ -532,6 +603,7 @@ export function createScene(
       outline.dispose()
       renderer.setAnimationLoop(null)
       bubbles.dispose()
+      carrier.dispose()
       people.dispose()
       site.dispose()
       renderer.dispose()

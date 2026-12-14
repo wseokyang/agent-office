@@ -199,3 +199,21 @@ export function resolveMoveItems(office: Office, selection: string[], dx: number
 export function resolveRotateItems(office: Office, ids: string[], angle: number) {
   return resolveItemGroup(office, owners(office, ids), [0, 0], [angle], false)
 }
+
+// An explicit pose must not silently jump to a different free cell or orientation.
+export function setItemPose(office: Office, id: string, x: number, z: number, yaw: number) {
+  const item = office.world.items[id]
+  if (!item || ![x, z, yaw].every(Number.isFinite)) throw Error('올바른 좌표와 각도를 입력하세요.')
+  const rotation = ((yaw % 360) + 360) % 360
+  const delta: Point = [x - item.pose[0], z - item.pose[2]]
+  const next = resolveItemGroup(office, owners(office, [id]), delta, [rotation - item.pose[3]], false, undefined, 0)
+  const [px,, pz, angle] = next.world.items[id].pose
+  if (Math.abs(px - x) > 1e-5 || Math.abs(pz - z) > 1e-5 || Math.abs(angle - rotation) > 1e-5)
+    throw Error('지정한 위치와 각도에 맞출 수 없습니다.')
+  return next
+}
+
+export function nudgeItems(office: Office, ids: string[], delta: Point) {
+  if (!ids.length || !delta.every(Number.isFinite)) throw unavailable()
+  return resolveItemGroup(office, owners(office, ids), delta, [0], true, undefined, 0)
+}

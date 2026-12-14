@@ -184,6 +184,8 @@ function animationLibrary(gltf: GLTF): Motions {
     'wait_tap_foot',
     'wave',
     'cheer',
+    'applaud',
+    'coffee_drink',
     'present',
     'look_at_watch',
     'neck_stretch',

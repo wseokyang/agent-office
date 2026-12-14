@@ -383,6 +383,9 @@ export {
   spaceList,
   spaceKinds,
   addSpace,
+  drawSpace,
+  drawnBounds,
+  type SpaceDrawing,
   duplicateSpace,
   removeSpace,
   renameSpace,
@@ -401,4 +404,4 @@ export function nearbyPlacement<T>(place: (dx: number, dz: number) => T): T {
 
 export { optionalEquipmentTemplates } from './equipment.js'
 
-export { resolveMoveItems, resolvePlaceItems, resolveRotateItems, nudgeItemInSpace } from './item-placement.js'
+export { resolveMoveItems, resolvePlaceItems, resolveRotateItems, nudgeItemInSpace, setItemPose, nudgeItems } from './item-placement.js'

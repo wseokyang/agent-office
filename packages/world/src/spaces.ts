@@ -209,7 +209,7 @@ function starter(o: Office, room: string, kind: string, defaults: Office) {
   item.pose = [x, 0, z, 0]
   o.world.items[nextId(o, type)] = item
 }
-function addShower(o: Office, selected: string, defaults: Office) {
+function addShower(o: Office, selected: string, defaults: Office, target?: Point) {
   const root = parentFor(o, selected, 'office')
   if (!root) throw Error('에어샤워가 연결될 사무실 바닥을 추가하세요.')
   const template = [...Object.values(o.world.items), ...Object.values(defaults.world.items)].find((i) =>
@@ -231,7 +231,7 @@ function addShower(o: Office, selected: string, defaults: Office) {
           { id: 'exit', use: 'exit', offset: [3.2, 0, 0], yawDeg: -90 },
         ],
       }
-  const result = placeShower(o, item, center(o.world.rooms[root].bounds))
+  const result = placeShower(o, item, target ?? center(o.world.rooms[root].bounds), { nearest: !!target })
   return { office: repairOfficeWindows(result.office).office, id: result.id }
 }
 function registerWorkPart(office: Office, areaId: string, originalAreaId?: string) {
@@ -246,12 +246,80 @@ function registerWorkPart(office: Office, areaId: string, originalAreaId?: strin
   })
   if (!office.routing.defaultPartId) office.routing.defaultPartId = id
 }
-export function addSpace(source: Office, kind: SpaceKind, selected: string, defaults = source) {
+export interface SpaceDrawing {
+  start: Point
+  end?: Point
+  empty?: boolean
+  seats?: number
+}
+
+/** A click marks the centre. A drag marks opposite corners, in either direction. */
+export function drawnBounds(kind: SpaceKind, { start, end, seats }: SpaceDrawing): Bounds {
+  const floor = kind === 'office' || kind === 'cleanroom'
+  const width = kind === 'work' ? podWidth : floor ? 14 : 9
+  const depth = kind === 'work' ? podDepth(seats ?? 0) : width
+  const [x, z] = start
+  if (!end || kind === 'gowning') return [x - width / 2, z - depth / 2, x + width / 2, z + depth / 2]
+  return [Math.min(x, end[0]), Math.min(z, end[1]), Math.max(x, end[0]), Math.max(z, end[1])]
+}
+
+// A new floor has to share a walkable edge. Slide the requested rectangle onto
+// the closest such edge while retaining the position along it and the chosen size.
+function attachFloor(o: Office, kind: SpaceKind, wanted: Bounds): Bounds {
+  const floors = Object.values(o.world.rooms).filter(r => !r.parent)
+  if (!floors.length) return wanted
+  const choices: { bounds: Bounds; distance: number }[] = []
+  const offices = floors.filter(r => r.kind !== 'cleanroom')
+  for (const r of kind === 'office' && offices.length ? offices : floors) {
+    for (const edge of [0, 1, 2, 3]) {
+      const axis = edge % 2, along = 1 - axis
+      const shift = r.bounds[edge] - wanted[(edge + 2) % 4]
+      if (Math.abs(shift) > wanted[axis + 2] - wanted[axis]) continue
+      const bounds = translate(wanted, axis === 0 ? shift : 0, axis === 1 ? shift : 0)
+      const contact = Math.min(bounds[along + 2], r.bounds[along + 2]) - Math.max(bounds[along], r.bounds[along])
+      if (contact < 1 || floors.some(f => overlap(f.bounds, bounds))) continue
+      choices.push({ bounds, distance: Math.abs(shift) })
+    }
+  }
+  const best = choices.sort((a, b) => a.distance - b.distance)[0]
+  if (!best) throw Error('기존 바닥의 빈 가장자리 옆에 그려 주세요. 두 바닥의 한 면이 이어져야 합니다.')
+  return best.bounds
+}
+
+function checkDrawnRoom(o: Office, parent: string, bounds: Bounds) {
+  const base = o.world.rooms[parent].bounds
+  if (!overlap(base, bounds) && !sharedFace(base, bounds))
+    throw Error('기존 바닥 안이나 이어지는 가장자리에 그려 주세요.')
+  const occupied = [...Object.values(o.world.rooms).filter(r => r.parent === parent),
+    ...Object.values(o.world.bays).filter(b => b.room === parent)]
+  const other = occupied.find(area => overlap(bounds, area.bounds))
+  if (other) throw Error(other.label + '와 겹칩니다. 빈 곳에 그려 주세요.')
+  const expanded = union(base, bounds)
+  if (Object.entries(o.world.rooms).some(([id, r]) => !r.parent && id !== parent && overlap(expanded, r.bounds)))
+    throw Error('바닥을 넓히면 다른 건물과 겹칩니다.')
+  for (const item of Object.values(o.world.items)) {
+    if (item.room !== parent) continue
+    if (overlap(bounds, itemBounds(item)) || item.workSpots.some(spot => {
+      const [x,,z] = transform(spot.offset, item.pose, item.scale)
+      return contains(bounds, x, z)
+    })) throw Error(item.label + ' 또는 작업 위치와 겹칩니다.')
+  }
+}
+
+export function addSpace(source: Office, kind: SpaceKind, selected: string, defaults = source, drawing?: SpaceDrawing) {
   let o = structuredClone(source)
-  if (kind === 'gowning') return addShower(o, selected, defaults)
+  const requested = drawing && drawnBounds(kind, drawing)
+  if (requested && !requested.every(Number.isFinite)) throw Error('올바른 좌표를 입력하세요.')
+  if (kind === 'gowning') return addShower(o, selected, defaults, drawing?.end ?? drawing?.start)
   const building = kind === 'office' || kind === 'cleanroom'
   const zone = kind === 'cleanroom' || kind === 'bay' || kind === 'analysis' ? 'cleanroom' : 'office'
   let parent = building ? undefined : parentFor(o, selected, zone)
+  if (requested && !building) {
+    const [x, z] = center(requested)
+    parent = Object.entries(o.world.rooms).find(([id, r]) =>
+      !r.parent && zoneOf(o, id) === zone && contains(r.bounds, x, z))?.[0] ?? parent
+    if (!parent) throw Error(spaceKinds[zone] + '을 먼저 추가하세요.')
+  }
   if (!building && !parent) {
     const floor = addSpace(o, zone, selected, defaults)
     o = floor.office
@@ -265,7 +333,15 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
   const anchor = kind === 'cleanroom' && (zoneOf(o, selectedRoot) === 'office' || !fabRooms(o).length)
     ? parentFor(o, selected, 'office')
     : parentFor(o, selected, zone)
-  const bounds = available(o, parent, width, depth, anchor, preferred)
+  const bounds = requested ? building ? attachFloor(o, kind, requested) : requested
+    : available(o, parent, width, depth, anchor, preferred)
+  if (requested) {
+    const minWidth = kind === 'work' ? podWidth : 1
+    const minDepth = kind === 'work' ? podDepth(drawing?.seats ?? 0) : 1
+    if (bounds[2] - bounds[0] < minWidth - 1e-6 || bounds[3] - bounds[1] < minDepth - 1e-6)
+      throw Error('최소 ' + minWidth + ' × ' + +minDepth.toFixed(2) + ' m로 그려 주세요.')
+    if (parent) checkDrawnRoom(o, parent, bounds)
+  }
   if (parent) o = grow(o, parent, bounds)
   const label = spaceKinds[kind] + ' ' + id.split('-').at(-1)
   if (kind === 'bay') {
@@ -281,12 +357,18 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
       tags: [kind],
       ...(kind === 'work' && { podSeats: 0 }),
     }
-    starter(o, id, kind, defaults)
+    if (!drawing?.empty) starter(o, id, kind, defaults)
+    if (requested) for (const item of Object.values(o.world.items).filter(i => i.room === id)) {
+      const fits = ([x,,z]: number[]) => contains(bounds, x, z)
+      const body = itemBounds(item)
+      if (!inside(bounds, body) || item.workSpots.some(s => !fits(transform(s.offset, item.pose, item.scale))))
+        throw Error('기본 가구를 놓기에는 좁습니다. 더 넓게 그리거나 기본 가구를 해제하세요.')
+    }
     if (kind === 'work') registerWorkPart(o, id)
   }
   if (kind === 'cleanroom') {
     const roots = Object.values(source.world.rooms).filter(r => !r.parent)
-    const candidates = [bounds, ...roots.flatMap(r => adjoiningBounds(r.bounds, width, depth))]
+    const candidates = requested ? [bounds] : [bounds, ...roots.flatMap(r => adjoiningBounds(r.bounds, width, depth))]
     let failure: unknown
     for (const candidate of candidates) {
       if (roots.some(r => overlap(candidate, r.bounds))) continue
@@ -302,6 +384,12 @@ export function addSpace(source: Office, kind: SpaceKind, selected: string, defa
   if (kind === 'office') o = repairFabAccess(o, source)
   return { office: repairOfficeWindows(o).office, id }
 }
+
+export function drawSpace(source: Office, kind: SpaceKind, selected: string, drawing: SpaceDrawing, defaults = source) {
+  const result = addSpace(source, kind, selected, defaults, drawing)
+  assertOffice(result.office)
+  return result
+}
 function subtree(o: Office, id: string) {
   const result = new Set([id])
   for (const parent of result)
@@ -313,7 +401,15 @@ export function canMoveRoom(office: Office, id: string) {
   const room = office.world.rooms[id], bay = office.world.bays[id]
   if (id.startsWith(fabGroupPrefix)) return fabGroups(office).has(id)
   if (bay) return zoneOf(office, bay.room) === 'cleanroom'
-  if (room && !room.parent) return room.kind === 'cleanroom'
+  if (room && !room.parent) {
+    if (room.kind === 'cleanroom') return true
+    // The first office remains the site's anchor, including on migrated maps.
+    const anchor = Object.keys(office.world.rooms).find(key => {
+      const floor = office.world.rooms[key]
+      return !floor.parent && floor.kind === 'office'
+    })
+    return room.kind === 'office' && id !== anchor
+  }
   return !!room?.parent && zoneOf(office, id) === 'office' &&
     !['entrance', 'corridor'].some(kind => room.kind === kind || room.tags?.includes(kind))
 }
@@ -376,7 +472,7 @@ export function moveRoom(source: Office, id: string, dx: number, dz: number, { p
     ...Object.entries(nextBays).filter(([key]) => movingBay(key)).map(([, b]) => b.bounds),
     ...Object.values(nextWalls).filter(w => moving.has(w.room) && !w.auto && !w.generatedEnclosure).flatMap(wallPieces),
   ]
-  if (fab) {
+  if (fab || (room && !room.parent)) {
     for (const key of roots) {
       const conflict = Object.entries(rooms).find(([other, r]) =>
         !r.parent && !moving.has(other) && overlap(nextRooms[key].bounds, r.bounds))
@@ -386,8 +482,18 @@ export function moveRoom(source: Office, id: string, dx: number, dz: number, { p
     const contacts = fabContacts(moved)
     const connected = adjoiningFabs(moved, contacts.map(face => face.fab))
     // A building can share its neighbour's passage if the two FAB floors still meet.
-    const affected = adjoiningFabs(source, roots)
+    const affected = adjoiningFabs(source, fab ? roots : fabContacts(source).map(face => face.fab))
     if ([...affected].some(key => !connected.has(key))) throw Error('FAB 바닥과 사무실 사이의 연결이 끊깁니다.')
+    if (!fab) {
+      const offices = Object.entries(nextRooms).filter(([,r]) => !r.parent && r.kind === 'office')
+      const linked = new Set([id])
+      for (const current of linked) for (const [peer, floor] of offices) {
+        if (linked.has(peer)) continue
+        const face = sharedFace(nextRooms[current].bounds, floor.bounds)
+        if (face && face.max - face.min >= 1) linked.add(peer)
+      }
+      if (linked.size !== offices.length) throw Error('다른 사무실 바닥과 연결되는 위치로 옮겨 주세요.')
+    }
     const next = repairOfficeWindows(repairFabAccess(moved, source, { preview, followFixtures })).office
     if (!preview) verifyFabMove(next)
     return next

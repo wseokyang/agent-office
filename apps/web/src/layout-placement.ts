@@ -1,14 +1,17 @@
 import {
   podResizeLimit, resolveMoveItems, resolvePlaceItems, resolveSpaceMove, resolveSpaceResize,
-  resolveWindowMove, spaceList,
+  resolveWindowMove, spaceList, drawSpace, drawnBounds, type SpaceDrawing, type SpaceKind,
 } from '@agent-office/world/decor'
+import { assignPartDesks, catalogOffice } from '@agent-office/world/layout'
+import { partTeamMembers } from '@agent-office/world/part-team'
 import { itemBounds, showerFootprint, zoneOf, type Bounds, type Item, type Office, type Point } from '@agent-office/world/scene'
 
 export type PlacementRequest =
+  | { kind: 'space'; id: string; space: SpaceKind; drawing: SpaceDrawing }
   | { kind: 'room' | 'window'; id: string; dx: number; dz: number }
   | { kind: 'resize'; id: string; bounds: Bounds }
   | { kind: 'move'; ids: string[]; dx: number; dz: number; free: boolean }
-  | { kind: 'place'; template: Item; point: Point; free: boolean }
+  | { kind: 'place'; template: Item; point: Point; free: boolean; yaw?: number }
 
 export interface Placement {
   office: Office
@@ -18,6 +21,8 @@ export interface Placement {
   previewMessage?: string
   roomBounds?: Bounds
   selection?: string[]
+  spaceId?: string
+  teamId?: string
 }
 
 const same = (a: number[], b: number[]) => a.every((n, i) => Math.abs(n - b[i]) < 1e-6)
@@ -64,6 +69,22 @@ function fixtureChanges(before: Office, after: Office, selected: string) {
 }
 
 export function solvePlacement(draft: Office, request: PlacementRequest): Placement {
+  if (request.kind === 'space') {
+    const { space, drawing } = request
+    const result = drawSpace(draft, space, request.id, drawing, catalogOffice)
+    let office = result.office, teamId: string | undefined
+    if (space === 'work' && drawing.seats) {
+      const part = office.parts.find(p => p.areaId === result.id)!
+      part.memberIds = partTeamMembers(part).map(member => 'agent/' + member.id)
+      part.leadAgent = part.memberIds[0]
+      teamId = part.id
+      office = assignPartDesks(office, 'reconcile')
+    }
+    const bounds = spaceList(office).find(s => s.id === result.id)!.bounds
+    const notice = space === 'gowning' ? '에어샤워를 공유 벽에 맞췄습니다.'
+      : same(bounds, drawnBounds(space, drawing)) ? '' : '기존 바닥 가장자리에 연결했습니다.'
+    return { office, boxes: [bounds], point: centre(bounds), roomBounds: bounds, spaceId: result.id, teamId, notice }
+  }
   if (request.kind === 'room' || request.kind === 'resize') {
     const id = request.id
     const old = spaceList(draft).find(s => s.id === id)!
@@ -90,14 +111,14 @@ export function solvePlacement(draft: Office, request: PlacementRequest): Placem
   }
   if (request.kind === 'move' || request.kind === 'place') {
     const placing = request.kind === 'place'
-    const edit = placing ? resolvePlaceItems(draft, request.template, ...request.point, request.free)
+    const edit = placing ? resolvePlaceItems(draft, request.template, ...request.point, request.free, { yaw: request.yaw })
       : { office: resolveMoveItems(draft, request.ids, request.dx, request.dz, request.free), ids: request.ids }
     const { office, ids } = edit
     const item = office.world.items[ids[0]]
     const point: Point = [item.pose[0], item.pose[2]]
     const old = placing ? undefined : draft.world.items[ids[0]]
     const wanted: Point = placing ? request.point : [old!.pose[0] + request.dx, old!.pose[2] + request.dz]
-    const adjusted = !same(point, wanted) || item.pose[3] !== (old?.pose[3] ?? 0)
+    const adjusted = !same(point, wanted) || item.pose[3] !== (placing ? request.yaw ?? 0 : old!.pose[3])
     const boxes = Object.entries(office.world.items)
       .filter(([id, i]) => ids.includes(id) || (i.gateFor && ids.includes(i.gateFor)))
       .map(([, i]) => previewBox(i))

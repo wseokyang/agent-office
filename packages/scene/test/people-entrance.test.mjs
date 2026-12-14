@@ -48,6 +48,48 @@ function atHome(actor, nav) {
   assert.equal(actor.state.phase, '대기')
 }
 
+test('a live handoff animates both colleagues, and the completed question seats only its real participants', async t => {
+  const office = layout([resident, newcomer, 'agent/unrelated'])
+  const { people, nav } = build(t, office)
+  const lead = people.actors.get(resident), analyst = people.actors.get(newcomer)
+  await Promise.all([lead.model.ready, analyst.model.ready])
+  const request = { id: 'request', kind: 'handoff', actor: newcomer, from: resident, time: 0 }
+  people.setInteractions([request])
+  people.update(.1, false, false, 700)
+  assert.equal(lead.state.motion, 'seated:present')
+  assert.equal(analyst.state.motion, 'seated:nod_yes')
+  assert.equal(lead.model.object.userData.clip, 'seated:present')
+  const result = { id: 'return', kind: 'return', actor: resident, from: newcomer, time: 1400 }
+  const end = { id: 'done', kind: 'complete', actor: resident, time: 2000 }
+  people.setInteractions([request, result, end])
+  for (let i = 0; i < 90; i++) people.update(.1, false, false, 2000 + i * 100)
+  assert.equal(lead.state.phase, '결과 브리핑')
+  assert.equal(analyst.state.phase, '결과 브리핑')
+  assert.notEqual(analyst.node, lead.node)
+  assert.notEqual(people.actors.get('agent/unrelated').state.phase, '결과 브리핑')
+  assert.ok(lead.node.startsWith(people.meeting.table + '/'))
+  assert.deepEqual(lead.model.object.position.toArray(), nav.nodes[lead.node])
+  // Real work pre-empts this visual-only errand, without creating a synthetic assignment.
+  people.sync([{ actor: resident, id: 'new', status: 'running', place: lead.home.split('/')[0],
+    spot: lead.home, tour: [], motion: 'typing' }], false)
+  for (let i = 0; i < 100; i++) people.update(.1, false, false, 11000 + i * 100)
+  assert.equal(lead.current, 'new')
+  assert.equal(lead.state.phase, '작업')
+})
+
+test('seeking out of a briefing and hiding effects leave no phantom assignments or seats', t => {
+  const office = layout([resident])
+  const { people, nav } = build(t, office)
+  const actor = people.actors.get(resident)
+  people.setInteractions([{ id: 'done', kind: 'complete', actor: resident, time: 5 }])
+  people.update(0, true, true, 5)
+  assert.equal(actor.state.phase, '결과 브리핑')
+  people.setInteractions([])
+  people.update(0, true, true, 1)
+  atHome(actor, nav)
+  assert.equal(people.teamActivity.length, 0)
+})
+
 function entering(actor, nav) {
   assert.equal(actor.node, 'entrance/outside')
   assert.deepEqual(actor.model.object.position.toArray(), nav.nodes[actor.node])

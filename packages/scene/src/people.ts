@@ -2,6 +2,7 @@ import { Group, Vector3, MathUtils, type Material } from 'three'
 import {
   deriveNavigation,
   residentActorIds,
+  sceneHash,
   zoneOf,
   type Assignment,
   type Office,
@@ -15,6 +16,11 @@ import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
 import { loadAvatarCatalog, savedLook, themeOutfit } from './avatar.js'
 import { suitAt, workAnimation, workProp } from './logic.js'
+import { briefingPlan, briefingRoom, gestureAt, reactions, type QuestionCue } from './interaction.js'
+
+const seatedBreaks = ['seated:neck_stretch', 'seated:coffee_drink', 'seated:think', 'seated:take_notes']
+const standingBreaks = ['neck_stretch', 'look_at_watch', 'think', 'take_notes']
+const closingClip = (clip: string) => clip === 'seated:present' ? 'seated:nod_yes' : 'seated:applaud'
 
 export type Action = {
   phase: string
@@ -44,6 +50,9 @@ export class People {
   private activeByActor = new Map<string, Assignment>()
   private claimedSpots = new Map<string, string>()
   private question?: TeamQuestion
+  private gestures = reactions([])
+  private briefing?: ReturnType<typeof briefingPlan>
+  readonly meeting?: ReturnType<typeof briefingRoom>
   private tracks?: ReturnType<typeof planTeamActivity>
   private readonly prepRoutes = new Map<string, Action[]>()
   private readonly chambers = new Map<string, [string, Item]>()
@@ -77,6 +86,7 @@ export class People {
     previousResidents?: ReadonlySet<string>,
   ) {
     this.office = office
+    this.meeting = briefingRoom(office)
     for (const [id, item] of Object.entries(office.world.items)) {
       if (item.gateFor && item.gateSide) this.showerGates.set(item.gateFor + '/' + item.gateSide, id)
       if (item.capabilities.includes('gown'))
@@ -148,8 +158,9 @@ export class People {
       elapsed: 0,
       current: '',
       held: undefined as Assignment | undefined,
-      idle: id.length * 3,
+      idle: sceneHash(id) % 97,
       errand: false,
+      briefing: '',
     }
   }
   filterMembers(ids?: string[]) {
@@ -203,6 +214,11 @@ export class People {
     this.reservationsDirty = true
     if (prev?.id === question?.id && prev?.partId === question?.partId && prev?.startedAt === question?.startedAt) return
     this.tracks = undefined
+  }
+  setInteractions(events: readonly QuestionCue[]) {
+    this.gestures = reactions(events.slice(-16))
+    if (!this.meeting || this.briefing?.id === events.at(-1)?.id) return
+    this.briefing = briefingPlan(this.office, this.meeting.table, events)
   }
   private preparationWalk(from: string, to: string, gown?: Assignment['gowning']) {
     const key = JSON.stringify([from, to, !!gown])
@@ -354,6 +370,7 @@ export class People {
       const spot = item.workSpots.find((s) => node === place + '/' + s.id)
       queue.push({
         phase: '작업',
+        seated,
         place,
         clip: workAnimation(a, seated, place),
         duration: place === a.place ? 2 : 1,
@@ -375,7 +392,7 @@ export class People {
     const places = Object.entries(this.office.world.items).filter(
       ([, i]) =>
         i.visitable !== false &&
-        ['catalogShelf', 'evidenceBoard', 'libraryShelf', 'officeCopier'].includes(i.type),
+        ['catalogShelf', 'evidenceBoard', 'libraryShelf', 'officeCopier', 'coffeeTable'].includes(i.type),
     )
     if (!candidates.length || !places.length) return
     const actor = candidates[this.errand % candidates.length],
@@ -391,10 +408,10 @@ export class People {
     actor.queue.push(
       ...outward,
       {
-        phase: '자료 확인',
+        phase: item.type === 'coffeeTable' ? '커피 휴식' : '자료 확인',
         place,
         duration: 3,
-        clip: item.type === 'evidenceBoard' ? 'write_whiteboard' : 'read_screen',
+        clip: item.type === 'coffeeTable' ? 'coffee_drink' : item.type === 'evidenceBoard' ? 'write_whiteboard' : 'read_screen',
         yaw: MathUtils.degToRad(item.pose[3] + (item.workSpots[0]?.yawDeg ?? 180)),
       },
       ...back,
@@ -423,7 +440,8 @@ export class People {
     actor.transit = actor.queue.length > 0
     actor.elapsed = 0
   }
-  update(dt: number, reduced: boolean, replay = false, now = Date.now(), reducePreparation = reduced && !replay) {
+  update(dt: number, reduced: boolean, replay = false, now = Date.now(), reducePreparation = reduced && !replay,
+    shot?: { elapsed: number; dt: number }) {
     this.clock += dt
     this.openGates.clear()
     if (reduced) this.gateHolder = ''
@@ -438,10 +456,13 @@ export class People {
       }
     }
     this.teamActivity.length = 0
-    if (time === undefined && !reduced) this.idleErrand()
+    if (time === undefined && !reduced && (!this.briefing || now > this.briefing.time + 18000)) this.idleErrand()
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
       const latest = this.latestByActor.get(id)
+      const gesture = reducePreparation ? undefined : this.gestures.get(id)
+      const gestureTime = now + (shot?.elapsed ?? 0) * 1000
+      const motion = gestureAt(gesture, gestureTime, actor.desk)
       // Replay shows the recorded FAB hold. In live reduced motion, a completed job
       // immediately settles at home instead of moving on a second, timed transition.
       const held = reduced && replay && latest?.returnAt && now < latest.returnAt ? latest : undefined
@@ -450,6 +471,24 @@ export class People {
       const spot = track?.legs.at(-1)?.node
       const claimed = spot && this.claimedSpots.has(spot) && this.claimedSpots.get(spot) !== id
       const native = job ?? (!replay ? this.assignments.get(actor.current || actor.jobs[0]) : undefined)
+      const meeting = this.briefing, seat = meeting?.seats.get(id)
+      const available = seat && actor.resident && !native && !actor.held && this.nav.nodes[seat.node] &&
+        !this.claimedSpots.has(seat.node)
+      if (meeting && seat && available && replay && now >= meeting.time && !reducePreparation) {
+        this.poses.delete(id)
+        actor.queue.length = actor.jobs.length = 0
+        actor.current = ''
+        actor.node = seat.node
+        const clip = shot && shot.elapsed > 2.3 ? closingClip(seat.clip) : seat.clip
+        actor.state = { phase: '결과 브리핑', place: meeting.table, motion: clip, suited: false }
+        model.object.position.set(...this.nav.nodes[seat.node])
+        model.object.rotation.y = seat.yaw
+        void model.setSuit(false)
+        void model.setProp(workProp(clip))
+        model.setState(clip)
+        model.tick(shot?.dt ?? 0, shot ? undefined : .7)
+        continue
+      }
       if (native) this.teamActivity.push({ actor: id, kind: 'work', place: native.place ?? undefined, motion: native.motion })
       const reserved = claimed || (spot && this.turnSpots.has(spot)) ||
         (this.turnLocks.size > 0 && track?.locks.some(lock => this.turnLocks.has(lock)))
@@ -475,17 +514,21 @@ export class People {
         model.object.position.set(pose.x, pose.y, pose.z)
         model.object.rotation.y = pose.yaw
         void model.setSuit(pose.suited)
-        void model.setProp(workProp(pose.motion))
-        model.setState(pose.motion)
-        const duration = model.getMotion(pose.motion)?.clip.duration
-        model.tick(reduced ? 0 : dt, duration ? pose.elapsed % duration : undefined)
+        // Gestures may replace ambient desk work, never a walk, access check or gown change.
+        const reacting = motion && !pose.action?.point && !pose.action?.place && pose.node === actor.home
+        const clip = reacting ? motion : pose.motion
+        void model.setProp(workProp(clip))
+        model.setState(clip)
+        const duration = model.getMotion(clip)?.clip.duration
+        const elapsed = reacting ? (gestureTime - gesture!.start) / 1000 : pose.elapsed
+        model.tick(reduced ? shot?.dt ?? 0 : dt, duration ? elapsed % duration : undefined)
         const action = pose.action
         if (action?.gate && (action.point || pose.elapsed >= 0.75)) this.openGates.add(action.gate)
         if (action?.place && this.office.world.items[action.place]?.capabilities.includes('gown')) {
           passages.set(action.place, { phase: action.phase, progress: pose.progress })
           this.lockHolders.set(action.place, id)
         }
-        this.teamActivity.push({ actor: id, kind: 'ambient', place, motion: pose.motion })
+        this.teamActivity.push({ actor: id, kind: 'ambient', place, motion: clip })
         continue
       }
       if (reduced) {
@@ -503,10 +546,10 @@ export class People {
         const holding = !!held && job === held
         const clip = holding && job?.place
           ? hasStationSeat(this.office.world.items[job.place].type) ? 'read_screen' : 'standing:read_screen'
-          : job?.motion ?? (actor.desk ? 'typing' : 'idle')
+          : job?.motion ?? motion ?? (actor.desk ? 'typing' : 'idle')
         void model.setProp(workProp(clip))
         model.setState(clip)
-        model.tick(0)
+        model.tick(shot?.dt ?? 0, !job && motion ? (gestureTime - gesture!.start) / 1000 : undefined)
         actor.state = { motion: clip, phase: holding ? '후속 조회 대기' : job ? '작업' : '대기',
           place: job?.place ?? (actor.desk ? actor.home.split('/')[0] : undefined), suited: !!job?.gowning }
         actor.node = node
@@ -517,8 +560,10 @@ export class People {
         continue
       }
       // Finish an existing coffee/shelf errand at its next waypoint and head back to the desk.
-      if (actor.errand && (time !== undefined || native)) {
+      if (actor.errand && (time !== undefined || native || (actor.briefing &&
+        (actor.briefing !== meeting?.id || !available)))) {
         actor.errand = false
+        actor.briefing = ''
         const edge = actor.elapsed && queue[0]?.node ? queue[0] : undefined
         queue.length = 0
         actor.elapsed = 0
@@ -571,6 +616,17 @@ export class People {
         const job = this.assignments.get(actor.jobs.shift()!)
         if (job?.spot) this.plan(actor, job)
       }
+      if (meeting && seat && available && time === undefined && !queue.length && !actor.jobs.length &&
+        actor.node === actor.home && now >= meeting.time && now < meeting.time + 18000 && !meeting.sent.has(id)) {
+        meeting.sent.add(id)
+        const go = this.walk(actor.home, seat.node), back = this.walk(seat.node, actor.home)
+        if (go.at(-1)?.node === seat.node && back.at(-1)?.node === actor.home) {
+          actor.errand = true
+          actor.briefing = meeting.id
+          queue.push(...go, { phase: '결과 브리핑', clip: seat.clip, yaw: seat.yaw, place: meeting.table, duration: 9 },
+            { phase: '결과 브리핑', clip: closingClip(seat.clip), place: meeting.table, duration: 1.8 }, ...back)
+        }
+      }
       const action = queue[0]
       if (!action) {
         if (!actor.resident && Date.now() >= actor.speakingUntil && (actor.node === 'entrance/outside' || !this.nav.nodes['entrance/outside'])) {
@@ -581,12 +637,20 @@ export class People {
         }
         actor.state = { phase: '대기', place: actor.desk ? actor.home.split('/')[0] : undefined, suited: false }
         model.object.rotation.y = actor.yaw
-        const clips = actor.desk
-          ? ['typing', 'mouse_click', 'seated:take_notes', 'sit_idle']
-          : ['idle', 'think', 'look_at_watch']
-        const clip = clips[Math.floor((this.clock + actor.idle) / 8) % clips.length]
+        const idle = this.clock + actor.idle
+        const breaks = actor.desk ? seatedBreaks : standingBreaks
+        const clip = motion ?? (idle % 24 < 3 ? breaks[Math.floor(idle / 24) % breaks.length]
+          : actor.desk ? ['typing', 'mouse_click', 'sit_idle'][Math.floor(idle / 7) % 3] : 'idle')
+        // Turn towards the colleague only when standing freely. Seated actors
+        // keep their authored chair transform and use upper-body clips instead.
+        const peer = motion && gesture?.peer && this.actors.get(gesture.peer)?.model.object
+        if (peer && peer.visible && peer.parent && !actor.desk) {
+          const here = model.object.position
+          model.object.rotation.y = Math.atan2(peer.position.x - here.x, peer.position.z - here.z)
+        }
+        actor.state.motion = clip
         model.setState(clip)
-        void model.setProp(clip === 'seated:take_notes' ? 'clipboard' : null)
+        void model.setProp(workProp(clip))
         model.tick(dt)
         continue
       }
@@ -623,13 +687,14 @@ export class People {
       }
       if (action.gate && (action.point || actor.elapsed >= 0.75)) this.openGates.add(action.gate)
       actor.elapsed += dt
-      void model.setProp(workProp(action.clip))
       const duration = action.duration ?? model.getMotion(action.clip ?? '')?.clip.duration ?? 3
       let clip = action.clip
+      if (action.seated && action.clip === 'typing' && actor.elapsed % 13 > 10) clip = 'seated:think'
       if (action.phase === '작업 결과') {
         const outcome = this.assignments.get(actor.current)?.motion ?? 'idle'
         clip = action.seated && model.getMotion('seated:' + outcome) ? 'seated:' + outcome : outcome
       }
+      void model.setProp(workProp(clip))
       actor.state.motion = action.point ? 'walk' : clip
       actor.state.phase = action.phase
       actor.state.place = action.place
@@ -672,6 +737,7 @@ export class People {
         if (!queue.length) {
           actor.transit = false
           actor.errand = false
+          actor.briefing = ''
           actor.current = ''
         }
         actor.elapsed = 0

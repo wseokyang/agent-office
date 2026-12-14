@@ -75,6 +75,7 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
     pending = 0
   let partLabels: { id: string; bounds: Bounds }[] = []
   const abort = new AbortController()
+  let grid = 0
   const scale = () =>
     (zoom *
       Math.min(host.clientWidth / (bounds[2] - bounds[0]), host.clientHeight / (bounds[3] - bounds[1]))) /
@@ -139,6 +140,23 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
                 : '#e4e5db'
       rect(room.bounds, color, dark ? '#899898' : '#a7b6b2')
     }
+    if (grid > 0 && m > 0) {
+      // Hide sub-metre cells when they would form a dense raster at overview zoom.
+      const spacing = grid * m >= 9 ? grid : m >= 9 ? 1 : Math.ceil(9 / m)
+      const x0 = origin[0] - width / (2*m), z0 = origin[1] - height / (2*m)
+      const x1 = x0 + width / m, z1 = z0 + height / m
+      ctx.beginPath()
+      for (let i = Math.ceil(x0 / spacing); i * spacing <= x1; i++) {
+        ctx.moveTo(i * spacing, z0)
+        ctx.lineTo(i * spacing, z1)
+      }
+      for (let i = Math.ceil(z0 / spacing); i * spacing <= z1; i++) {
+        ctx.moveTo(x0, i * spacing)
+        ctx.lineTo(x1, i * spacing)
+      }
+      ctx.strokeStyle = dark ? '#b9e2ed2c' : '#29475825'
+      ctx.stroke()
+    }
     const parts = world.parts ?? []
     const areaParts = new Map(parts.map((part) => [part.areaId, part]))
     const memberParts = new Map(parts.flatMap((part) => part.memberIds.map((id) => [id, part] as const)))
@@ -199,45 +217,58 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
       ctx.restore()
     }
     partLabels = []
+    // Measure and paint labels in CSS pixels. At close zoom a font expressed in
+    // metres can be smaller than a pixel, collapsing Korean glyph advances.
+    ctx.save()
+    ctx.scale(1 / m, 1 / m)
+    ctx.font = '500 12px "IBM Plex Sans KR", sans-serif'
     for (const [id, r] of [...Object.entries(world.world.rooms), ...Object.entries(world.world.bays)]) {
       if ((r.bounds[2] - r.bounds[0]) * m < 55) continue
-      ctx.font = 11 / m + 'px sans-serif'
       const part = areaParts.get(id)
       const lines = world.world.bays[id] ? lineLabels(world, id) : []
       const label = part?.name ?? [r.label, ...lines.filter((line) => line !== r.label)].join(' · ')
-      const [x, z, right] = r.bounds
-      const max = right - x - 6 / m
-      const width = Math.min(max, ctx.measureText(label).width + 7 / m)
+      const [x, z, right] = r.bounds.map(n => n * m)
+      const max = right - x - 6
+      const width = Math.min(max, ctx.measureText(label).width + 7)
       const centred = part && typeof world.world.rooms[id]?.podSeats === 'number'
-      const left = centred ? (x + right - width) / 2 : x + 1 / m
+      const left = centred ? (x + right - width) / 2 : x + 1
       ctx.fillStyle = part?.color ?? (dark ? '#486169' : '#e8efed')
-      ctx.fillRect(left, z + 1 / m, width, 17 / m)
-      if (part) partLabels.unshift({ id, bounds: [left, z + 1 / m, left + width, z + 18 / m] })
+      ctx.fillRect(left, z + 1, width, 17)
+      if (part) partLabels.unshift({ id, bounds: [left/m, (z+1)/m, (left+width)/m, (z+18)/m] })
       ctx.fillStyle = part ? signInk(part.color) : dark ? '#ffffff' : '#354a49'
       ctx.textAlign = centred ? 'center' : 'start'
-      ctx.fillText(label, centred ? (x + right) / 2 : x + 4 / m, z + 14 / m, max - 4 / m)
+      ctx.fillText(label, centred ? (x + right) / 2 : x + 4, z + 14, max - 4)
       ctx.textAlign = 'start'
     }
+    const plates: Bounds[] = []
     for (const i of Object.values(world.world.items)) {
       const part = i.deskOwner && memberParts.get(i.deskOwner)
       if (!part || m < 16) continue
       const label = deskPlate(world, i, part)
-      ctx.font = 10 / m + 'px sans-serif'
-      const width = Math.min(ctx.measureText(label).width + 6 / m, 4.2)
+      ctx.font = '500 11px "IBM Plex Sans KR", sans-serif'
+      const width = Math.min(ctx.measureText(label).width + 6, 4.2 * m)
       const [x,,z] = i.pose
+      const left = x * m - width / 2, right = left + width
+      // Stagger facing desks when two long names share the same row.
+      const top = [0, -16, 16, -32, 32].map(dy => (z + .52) * m + dy)
+        .find(y => !plates.some(([l,n,r,s]) => left < r + 2 && right > l - 2 && y < s + 2 && y + 14 > n - 2))
+      if (top === undefined) continue
+      plates.push([left, top, right, top + 14])
       ctx.fillStyle = part.color
-      ctx.fillRect(x - width / 2, z + 0.52, width, 14 / m)
+      ctx.fillRect(left, top, width, 14)
       ctx.textAlign = 'center'
       ctx.fillStyle = signInk(part.color)
-      ctx.fillText(label, x, z + 0.52 + 11 / m, width - 3 / m)
+      ctx.fillText(label, x * m, top + 11, width - 3)
       ctx.textAlign = 'start'
     }
+    ctx.restore()
     ctx.lineWidth = 2 / m
     for (const b of preview) rect(b, '', invalid ? '#d15242' : '#16805f')
   }
   function invalidate() {
     if (!pending) pending = requestAnimationFrame(draw)
   }
+  void document.fonts.ready.then(() => { if (!abort.signal.aborted) invalidate() })
   function cameraChanged() {
     invalidate()
     changed()
@@ -294,6 +325,10 @@ export function createPlanEditor(host: HTMLElement, changed: () => void): Editor
   return {
     setWorld(next) {
       world = next
+      invalidate()
+    },
+    setGrid(metres) {
+      grid = metres
       invalidate()
     },
     highlight(ids, boxes = [], bad = false) {
