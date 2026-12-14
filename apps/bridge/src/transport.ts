@@ -39,14 +39,14 @@ export function authenticated(request: IncomingMessage, password: string) {
   }
   return matchesPassword(provided, password)
 }
-export async function body(request: IncomingMessage): Promise<Fields> {
+export async function body(request: IncomingMessage, maxBytes = 4 * 1024 * 1024): Promise<Fields> {
   if (!request.headers['content-type']?.startsWith('application/json'))
     throw new HttpError(415, 'Expected application/json')
   const chunks: Buffer[] = []
   let size = 0
   for await (const part of request) {
     size += part.length
-    if (size > 4 * 1024 * 1024) throw new HttpError(413, 'Request too large')
+    if (size > maxBytes) throw new HttpError(413, 'Request too large')
     chunks.push(part)
   }
   try {

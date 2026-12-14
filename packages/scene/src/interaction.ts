@@ -11,6 +11,7 @@ export interface QuestionCue {
   actor: string
   from?: string
   place?: string
+  toolCall?: string
 }
 
 export type Gesture = { clip: string; peer?: string; start: number; end: number }

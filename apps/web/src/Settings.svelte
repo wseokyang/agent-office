@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { projectLink } from './operations/routes'
+  import { projectLink, selectedEngine, engineNames } from './operations/routes'
   import AgentRegistryWarning from './AgentRegistryWarning.svelte'
   import Icon from './Icon.svelte'
   import RuntimeSettings from './RuntimeSettings.svelte'
@@ -44,7 +44,14 @@
   }>()
   let generation = 0,
     content: HTMLElement
-  const groups = [
+  const engine = selectedEngine(), external = engine !== 'opencode'
+  const groups = external ? [{
+    title: engineNames[engine] + ' · 현장 설정',
+    items: [
+      ['space', '공간 꾸미기'], ['privacy', '공개 범위'], ['display', '화면 · 제목'],
+      ['animations', '애니메이션'], ['notifications', '알림'],
+    ],
+  }] : [
     {
       title: '실행 환경 · opencode',
       items: [
@@ -115,7 +122,7 @@
   async function saveOffice(next: Office, expected = etag, teamIds?: string[]) {
     const opened = generation
     try {
-      const res = teamIds?.length
+      const res = !external && teamIds?.length
         ? await request('native/part-teams', 'POST', { office: next, partIds: teamIds, confirmed: true }, password, expected)
         : await request('office', 'PUT', next, password, expected)
       const saved = await res.json()

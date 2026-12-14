@@ -7,6 +7,8 @@
   import {
     apiUrl,
     projectId,
+    selectedEngine,
+    engineNames,
     projectLink,
     currentPath,
     conversationId,
@@ -45,6 +47,7 @@
   import { records, latestQuestion, recordBubbles, type Row } from './records'
   import { isOfficeAgent } from './agent-activity'
 
+  const engine = selectedEngine(), external = engine !== 'opencode'
   let office = $state.raw<Office>(),
     liveScene = $state.raw<Display>({ assignments: [], timeline: [], lights: {}, chat: [] })
   let deleted = $state.raw(new Set<string>())
@@ -102,7 +105,7 @@
   let fresh = $state(false),
     password = $state(''),
     side = $state(innerWidth >= 960),
-    tab = $state<'record' | 'scene'>('record'),
+    tab = $state<'record' | 'scene'>(external ? 'scene' : 'record'),
     dark = $state(false)
   let projects = $state.raw<Project[]>([]),
     archived = $state.raw<Session[]>([])
@@ -191,14 +194,54 @@
     }
     return [...executions.values()].some(step => step.status === 'started' || step.status === 'running')
   })
-  let stopAvailable = $derived(!!info?.local && !!active && (running || stopping === active))
+  let observing = $derived(info?.local === false || external && (active.startsWith('ext-') || detail?.writable === false))
+  let stopAvailable = $derived(!observing && !!info?.local && !!active && (running || stopping === active))
+  let followExternal = $state(true)
+  let lastInbound = $derived(external ? scene.timeline.findLast(s => s.timelineKind === 'prompt' && s.sessionID.startsWith('ext-')) : undefined)
+  let lastInboundStep = $derived(lastInbound && scene.timeline.findLast(s => s.lot === lastInbound?.lot))
+  let inboundLabel = $derived.by(() => {
+    if (!lastInboundStep) return '외부 질문 대기'
+    const { timelineKind, status } = lastInboundStep
+    if (timelineKind === 'execution') {
+      if (status === 'succeeded') return '답변 완료'
+      if (status === 'failed') return '실행 오류'
+      if (status === 'cancelled') return '중단'
+    }
+    if (timelineKind === 'speech') return '답변 생성 중'
+    if (timelineKind === 'tool') return status === 'running' ? '도구 실행 중' : '도구 결과 수신'
+    if (timelineKind === 'delegation') return status === 'started' ? '업무 위임' : '위임 종료'
+    return '질문 접수'
+  })
+  let inboundCount = $derived.by(() => {
+    const pending = new Set<string>()
+    if (external) for (const step of scene.timeline) {
+      if (!step.lot || step.timelineKind !== 'execution' || !step.sessionID.startsWith('ext-')) continue
+      if (step.status === 'started') pending.add(step.lot)
+      else pending.delete(step.lot)
+    }
+    return pending.size
+  })
+  $effect(() => {
+    const recent = lastInbound
+    if (!followExternal || !recent || conversationLink || replay || settings) return
+    untrack(() => {
+      if (draft.trim() || busy || active === recent.sessionID || (active.startsWith('ao-') && running)) return
+      // Follow the external session on the first SSE frame, without a history refresh or model response.
+      active = recent.sessionID
+      selected = ''
+      detail = undefined
+      fresh = false
+      notice = ''
+    })
+  })
   let artifactRoots = $derived(active || fresh ? [] : [...new Set(steps.map(s => s.rootSessionID ?? s.sessionID))])
   const answerEvent = (step: Display['timeline'][number]) => step.timelineKind === 'execution' || step.timelineKind === 'speech' || step.kind === 'text'
   let artifactEvent = $derived(steps.findLast(answerEvent)?.id)
   let projectAnswerEvent = $derived(scene.timeline.findLast(answerEvent)?.id)
-  let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? []))
+  let privateChat = $derived(external && !!password && active.startsWith('ao-') && detail?.id === active)
+  let rows = $derived(fresh && !active ? [] : records(scene, office, active, detail?.messages ?? [], privateChat))
   let bubbles = $derived.by(() => {
-    if (!office || office.display.bubbles === 'off') return []
+    if (!office || office.display.bubbles === 'off' || (external && !office.display.shareText)) return []
     const mode = office.display.bubbles
     const roots = new Set(scene.timeline.map((step) => step.rootSessionID ?? step.sessionID))
     const receipts = new Map(scene.chat.filter((row) => row.kind === 'receipt').map((row) => [row.id, row]))
@@ -224,7 +267,7 @@
   })
   let recordPanel = $state<RecordPanel>()
   async function revealChat(session: string, row: string, actor = '', fallback?: string) {
-    if (active !== session && (office?.display.shareText || password)) {
+    if (active !== session && (office?.display.shareText || password || external)) {
       if (linkedId) navigate('/')
       await choose(session)
     }
@@ -251,7 +294,7 @@
       : undefined,
   )
   let title = $derived(
-    linkStatus ? '대화' :
+    linkStatus ? '대화' : external && active.startsWith('ext-') ? engineNames[engine] + ' · 외부 대화 ' + active.slice(4,10) :
       sessions.find((s) => s.id === active)?.title ?? (active ? detail?.title : undefined) ?? '새 대화',
   )
   let registryCount = $derived(scene.agentRegistry?.missing ?? 0)
@@ -270,7 +313,7 @@
     return () => { active = false }
   })
   let connected = $derived(
-    'opencode ' +
+    external ? engineNames[engine] + (online ? ' · 현장 연결됨' : ' · 현장 연결 중') : 'opencode ' +
       (info?.capabilities.version ?? '') +
       ' · ' +
       (online ? (info?.local ? '로컬 연결' : '원격 연결') : '연결 중'),
@@ -328,7 +371,7 @@
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       void loadOperations().catch(fail)
-      if (office?.display.shareText === false && !password) return
+      if (!external && office?.display.shareText === false && !password) return
       void loadList().catch(fail)
       if (active && !linkError) void showDetail(active)
     }, 300)
@@ -343,7 +386,7 @@
       liveScene = snap.scene
       sequence = snap.sequence
       if (JSON.stringify(office) !== JSON.stringify(layout)) office = layout
-      if (!layout.display.shareText && !password) {
+      if (!external && !layout.display.shareText && !password) {
         sessions = []
         archived = []
         detail = undefined
@@ -377,9 +420,9 @@
           recover()
         }
       })
-      if (layout.display.shareText || password) {
+      if (layout.display.shareText || password || external) {
         await loadList()
-        if (!conversationLink && !active && !fresh && !restoreLiveView() && sessions[0])
+        if (!external && !conversationLink && !active && !fresh && !restoreLiveView() && sessions[0])
           await choose(sessions[0].id, false)
       }
     } catch (e) {
@@ -430,6 +473,8 @@
     }
   }
   function offerCurrentTour() {
+    // The OpenCode tour points at project and team controls absent in external views.
+    if (external) return
     const kind = settings ? 'admin' : 'viewer'
     const ready = settings ? Settings && !checkingInitialAccess : office && path.split('?')[0] === '/'
     if (ready && !modal) untrack(() => offerTour(kind))
@@ -575,6 +620,7 @@
     if (innerWidth < 960) side = false
   }
   function newChat() {
+    if (external) followExternal = false
     active = ''
     fresh = true
     overridePart = ''
@@ -586,6 +632,7 @@
     tab = 'record'
   }
   async function choose(id: string, close = true) {
+    if (external) followExternal = false
     if (close) {
       closeMobile()
       tab = 'record'
@@ -625,7 +672,7 @@
       return false
     }
   }
-  async function openSettings(target = '/settings/agents') {
+  async function openSettings(target = external ? '/settings/display' : '/settings/agents') {
     if (await needsLogin()) guard(() => navigate(target))
     else navigate(target)
   }
@@ -663,7 +710,7 @@
     detail = undefined
     listRevision++
     detailRevision++
-    if (!office?.display.shareText) newChat()
+    if (!office?.display.shareText && !external) newChat()
     else {
       void loadList().catch(fail)
       if (active) void showDetail(active)
@@ -689,6 +736,7 @@
   }
   async function send() {
     if (!draft.trim() || busy || stopAvailable) return
+    if (external) followExternal = false
     if (!password) {
       guard(() => void send())
       return
@@ -942,7 +990,7 @@
         }}
         settings={() => void openSettings()}
         {toggle}
-        manageable={info?.local ? sessions : []}
+        manageable={!external && info?.local ? sessions : []}
         rename={(s) => edit([s], 'rename')}
         remove={(items) => edit(items, 'delete')}
       />
@@ -981,7 +1029,7 @@
             <h1>{title}</h1>
           </div>
           <div class="views">
-            {#if info?.local && activeSession && !themeMenu && !linkStatus}
+            {#if !external && info?.local && activeSession && !themeMenu && !linkStatus}
               <div class="conversation-menu" bind:this={headerMenu}>
                 <button class="icon" type="button" aria-label="대화 메뉴" title="대화 메뉴"
                   aria-expanded={headerMenuOpen} onclick={() => (headerMenuOpen = !headerMenuOpen)}>⋯</button>
@@ -1064,7 +1112,16 @@
           >
         </div>
         {/if}
-        {#if info?.local && office && !themeMenu && !conversationLink}
+        {#if external && info?.incoming && !themeMenu && !conversationLink}
+          <div class="external-live" class:receiving={online && inboundCount > 0} data-engine={engine} data-event={lastInboundStep?.timelineKind}>
+            <strong>{engineNames[engine]}</strong>
+            <span aria-live="polite">{online ? inboundLabel : '현장 재연결 중'}</span>
+            {#if inboundCount > 1}<span>진행 중 {inboundCount}건</span>{/if}
+            {#if lastInboundStep}<time>{new Date(lastInboundStep.created).toLocaleTimeString('ko-KR',{hour12:false})}</time>{/if}
+            <label><input type="checkbox" bind:checked={followExternal} disabled={busy || !!draft.trim() || stopAvailable} />새 질문 따라가기</label>
+          </div>
+        {/if}
+        {#if !external && info?.local && office && !themeMenu && !conversationLink}
           <div class="team-entry"><DefaultTeam {office} request={teamRequest} authorize={authorizeTeam} refresh={refreshTeamOffice} /></div>
         {/if}
         <div class="workspace" data-tab={themeMenu ? 'record' : tab}>
@@ -1079,6 +1136,7 @@
               {pick}
               {bubbles}
               {bubbleClick}
+              followOnArrival={external}
               trailSession={fresh || linkStatus || themeMenu ? undefined : active}
               startHighlights={(root, lot) => navigate(replayPath(root, lot) + (lot ? '&' : '?') + 'highlights=1')}
               openChat={(session, row, fallback) => void revealChat(session, row, '', fallback)}
@@ -1100,7 +1158,11 @@
             {#key office?.display.shareText}<RecordPanel
                 bind:this={recordPanel}
                 {showEvidence}
-                observing={info?.local === false}
+                {observing}
+                observationHint={external ? (active.startsWith('ext-') || info?.incoming && !active
+                  ? engineNames[engine] + '에서 대화하세요. 현장에는 활동만 표시됩니다.'
+                  : info?.local ? '저장된 대화입니다. 새 대화에서 질문하세요.'
+                  : '사이드바의 실행 엔진 선택에서 연결 방법을 확인하세요.') : undefined}
                 {password}
                 shared={office?.display.shareText ?? false}
                 {artifactRoots}
@@ -1124,7 +1186,7 @@
                 session={active}
                 {notice}
               />{/key}
-            {#if info?.local && office?.parts.length}<div class="route-chip">
+            {#if !observing && info?.local && office?.parts.length}<div class="route-chip">
                 <label
                   >→ <select
                     aria-label="질문 담당 파트"
@@ -1259,6 +1321,18 @@
 </dialog>
 
 <style>
+  .external-live { display:flex; flex-wrap:wrap; gap:5px 12px; align-items:center; padding:8px 18px;
+    font-size:13px; border-bottom:1px solid var(--line); background:var(--paper); }
+  .external-live time { color:var(--soft); font-variant-numeric:tabular-nums; }
+  .external-live strong { display:flex; align-items:center; gap:7px; }
+  .external-live strong::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--soft); }
+  .external-live.receiving strong::before { background:var(--copper); box-shadow:0 0 0 4px var(--sel); }
+  .external-live.receiving { background:var(--ground); }
+  .external-live label { margin-left:auto; display:flex; align-items:center; gap:4px; cursor:pointer; }
+  @media(max-width:500px) {
+    .external-live { padding:8px 12px; gap:6px 9px; font-size:12px; }
+    .external-live time { display:none; }
+  }
   .admin-frame { display: flex; flex-direction: column; height: 100dvh; }
   .admin-frame :global(.settings-shell) { flex: 1; min-height: 0; height: auto; }
   .admin-header { display: flex; align-items: center; justify-content: space-between;

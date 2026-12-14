@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { childEnvironment } from './service-env.js'
 import {
   closeSync,
   constants,
@@ -58,7 +59,7 @@ function privateWindowsCredential(path: string) {
     powershell,
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     {
-      env: { ...process.env, AGENT_OFFICE_CREDENTIAL_FILE: path },
+      env: { ...childEnvironment(), AGENT_OFFICE_CREDENTIAL_FILE: path },
       stdio: 'ignore',
       windowsHide: true,
       timeout: 10000,

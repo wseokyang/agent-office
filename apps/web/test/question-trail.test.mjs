@@ -25,6 +25,15 @@ const events = [
   { ...finish, id: 'e8', created: 8000 },
 ]
 
+test('an observed result carries the same tool identity as a paired start and end', () => {
+  const result = step(2, 'tool.end', { stepId: 'external-call', status: 'succeeded' })
+  const [single] = questionTrails([prompt, result, finish], office)
+  assert.deepEqual(single.moments.map(m => m.kind), ['request', 'result', 'complete'])
+  assert.equal(single.moments[1].toolCall, JSON.stringify(['s', 'external-call']))
+  const [paired] = questionTrails(events, office)
+  assert.equal(paired.moments[2].toolCall, paired.moments[3].toolCall)
+})
+
 test('native yield, completion and sender/recipient match the record while excluding text and input', () => {
   const retained = structuredClone(events)
   const [trail] = questionTrails(events, office, [{ id: 'tool', session: 'child', actor: 'agent/worker', place: 'desk' }])

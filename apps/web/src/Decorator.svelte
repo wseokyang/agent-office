@@ -3,7 +3,7 @@
   import type { PlacementReply } from './layout-placement.worker'
   import { furnitureLabels } from './place-labels'
   import { officeThemeView } from './office-theme.svelte'
-  import { apiUrl } from "./operations/routes"
+  import { apiUrl, selectedEngine } from "./operations/routes"
   import { onMount, untrack } from 'svelte'
   import { assignPartDesks, catalogOffice } from '@agent-office/world/layout'
   import { partTeamMembers } from '@agent-office/world/part-team'
@@ -568,8 +568,10 @@
       const teamIds = pendingTeams.get(next) ?? []
       if (teamIds.length) {
         const names = next.parts.filter(p => teamIds.includes(p.id)).map(p => p.name)
-        if (!confirm(names.join(', ') + '에 리더를 포함한 기본 팀을 만드시겠습니까? 에이전트 파일 ' +
-          teamIds.length * 5 + '개와 배치를 함께 저장합니다.')) return
+        const note = selectedEngine() === 'opencode'
+          ? '에이전트 파일 ' + teamIds.length * 5 + '개와 배치를 함께 저장합니다.'
+          : '현장에 표시할 직원과 배치만 저장합니다. 외부 엔진의 인원이나 설정은 바뀌지 않습니다.'
+        if (!confirm(names.join(', ') + '에 리더를 포함한 기본 팀을 만드시겠습니까? ' + note)) return
         reset(await saveTeams(next, teamIds))
       } else {
         await saveOffice(next)

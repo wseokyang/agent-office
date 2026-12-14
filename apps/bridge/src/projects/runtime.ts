@@ -17,7 +17,7 @@ import {
   prepareFabSave,
   type Office,
 } from '@agent-office/world'
-import { changeLife, readLife, type LifeSnapshot } from '@agent-office/world/scene'
+import { lifeRoute } from '../life-route.js'
 import { memberIds, ProjectAgents } from './agents.js'
 import { defaultTeamPreview, installDefaultTeamIfEmpty, saveDefaultTeam } from './default-team.js'
 import { writeAgent } from './agent-edits.js'
@@ -43,7 +43,6 @@ import { ProjectNotifications } from '../notify/index.js'
 import { privateDirectory, type Project } from './registry.js'
 import type { Subscriptions } from './subscriptions.js'
 const officePath = '.agent-office/office.json'
-const lifePath = '.agent-office/life.json'
 function officeDocument(files: ProjectFiles, stored: ReturnType<ProjectFiles['read']>, members: string[], local: boolean) {
   let etag = stored.etag
   let office: Office
@@ -405,37 +404,8 @@ export async function openProject(
         requireAdmin()
         return json(res, 200, { authenticated: true })
       }
-      if (url.pathname === '/api/life') {
-        if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Unsupported method')
-        if (method === 'POST') {
-          requireAdmin()
-          if (!nativeFiles) throw new HttpError(403, '로컬 프로젝트에서만 사무실 생활을 변경할 수 있습니다.')
-        }
-        const expected = method === 'POST' ? ifMatch(req) : undefined
-        const command = method === 'POST' ? await body(req) : undefined
-        const stored = officeFiles.read(lifePath)
-        if (expected !== undefined && stored.etag !== expected) throw new FileConflict(stored.etag)
-        let life: LifeSnapshot['state']
-        try {
-          life = readLife(stored.text)
-        } catch {
-          throw new HttpError(422, '사무실 생활 파일을 읽을 수 없습니다. 기존 파일을 확인하세요.')
-        }
-        const now = history.now()
-        let etag = stored.etag
-        if (command && expected && nativeFiles) {
-          try {
-            life = changeLife(life, command, state.office, now)
-          } catch (error) {
-            throw new HttpError(422, error instanceof Error ? error.message : '사무실 생활 설정을 확인하세요.')
-          }
-          etag = nativeFiles.write(lifePath, expected, JSON.stringify(life, null, 2) + '\n').etag
-        }
-        const snapshot: LifeSnapshot = {
-          state: life, pairs: history.staffPairs(), now, local: !!nativeFiles, configured: !!adminPassword.trim(),
-        }
-        return json(res, 200, snapshot, etag)
-      }
+      if (url.pathname === '/api/life')
+        return lifeRoute(req, res, history, officeFiles, nativeFiles, adminPassword, requireAdmin)
       if (url.pathname === '/api/office') {
         if (method === 'GET') return json(res, 200, state.office, state.etag)
         requireAdmin()

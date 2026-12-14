@@ -2,6 +2,26 @@ import type { TeamQuestion } from '@agent-office/scene'
 import type { Office } from '@agent-office/world/scene'
 import type { Step } from './api'
 
+// Only the live external scene uses this clock. The server's timestamps remain
+// the source of truth for the record, elapsed time, replay, and reports.
+export function arrivalMotion(initial?: TeamQuestion) {
+  const archived = initial?.finishedAt === undefined ? undefined : initial.id
+  const seen = new Map<string, { start: number; finish?: number }>()
+  return (turn?: TeamQuestion, now = Date.now()): TeamQuestion | undefined => {
+    if (!turn || turn.id === archived) return
+    let timing = seen.get(turn.id)
+    if (!timing) {
+      timing = { start: now }
+      seen.set(turn.id, timing)
+      if (seen.size > 128) seen.delete(seen.keys().next().value!)
+    }
+    // A fast answer can arrive in the same browser frame as the question.
+    // Give the staggered departures time to play before the normal return.
+    if (turn.finishedAt !== undefined) timing.finish ??= Math.max(now, timing.start + 1500)
+    return { ...turn, startedAt: timing.start, finishedAt: timing.finish }
+  }
+}
+
 // Project only the root turn's lifetime. The recorded LOT also seeds replay when text is private.
 export function teamQuestion(timeline: readonly Step[], office: Office): TeamQuestion | undefined {
   const turns = new Map<string, TeamQuestion>()

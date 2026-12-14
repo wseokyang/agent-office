@@ -39,6 +39,7 @@ export interface Step {
 export type AgentRegistry = { missing: number; revision: number }
 export type Display = SceneSnapshot & { timeline: Step[]; agentRegistry?: AgentRegistry }
 export interface Snapshot {
+  incoming?: boolean
   scene: Display
   sequence: number
   project: string
@@ -46,6 +47,7 @@ export interface Snapshot {
   capabilities: { version?: string; compact: boolean }
 }
 export interface Session {
+  writable?: boolean
   id: string
   title: string
   agent?: string

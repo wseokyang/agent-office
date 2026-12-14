@@ -4,7 +4,7 @@
   import { residentActorIds, type Office, type LifeSnapshot, type MascotView } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
-  import { teamQuestion } from './team-question'
+  import { arrivalMotion, teamQuestion } from './team-question'
   import type { Display } from './api'
   import AgentActivity from './AgentActivity.svelte'
   import QuestionTrail from './QuestionTrail.svelte'
@@ -24,6 +24,7 @@
     bubbles = [],
     bubbleClick,
     trailSession,
+    followOnArrival = false,
     startHighlights,
     stopHighlights,
     onSceneReady,
@@ -48,6 +49,7 @@
     bubbles?: Bubble[]
     bubbleClick?: (b: Bubble) => void
     trailSession?: string
+    followOnArrival?: boolean
     startHighlights?: (root: string, lot?: string) => void
     stopHighlights?: () => void
     onSceneReady?: (ready: boolean) => void
@@ -61,7 +63,7 @@
     activityActions?: Snippet<[string | undefined]>
   } = $props()
   let objectMenu = $state<HTMLDetailsElement>()
-  let auto = $state(false), visible = $state(true)
+  let auto = $state(untrack(() => followOnArrival && !matchMedia('(prefers-reduced-motion: reduce)').matches)), visible = $state(true)
   let trails = $derived(trailSession === undefined ? [] : questionTrails(scene.timeline, office, scene.assignments, trailSession))
   let objectActions = $derived.by(() => {
     const actions = new Map<OfficeObjectAction, string>()
@@ -110,6 +112,10 @@
           initialTime === undefined ? previousResidents : undefined,
         )
         current.setState(untrack(() => scene), initialTime)
+        if (initialTime === undefined && untrack(() => followOnArrival && !pendingFocus && !partId && !question)) {
+          // Apply this after filterPart initializes the full map.
+          pendingFocus = Object.keys(layout.world.rooms).find(id => layout.world.rooms[id].kind === 'office') ?? ''
+        }
         previousResidents = residentActorIds(layout)
         view = current
       })
@@ -129,7 +135,8 @@
   $effect(() => view?.setMascot(mascot))
   $effect(() => { petStatus = status.mascot })
   let question = $derived(teamQuestion(scene.timeline, office))
-  $effect(() => view?.setTeamQuestion(question))
+  const motion = arrivalMotion(untrack(() => question))
+  $effect(() => view?.setTeamQuestion(followOnArrival && at === undefined ? motion(question) : question))
   $effect(() => view?.setPlaybackRate(playbackRate))
   $effect(() => view?.setHighlights(highlights, shotPlaying))
   $effect(() => view?.setBubbles(bubbles))

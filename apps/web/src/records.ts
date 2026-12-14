@@ -60,13 +60,14 @@ export function records(
   office: Office | undefined,
   session: string,
   messages: Message[],
+  privateChat = false,
 ): Row[] {
   const steps = scene.timeline.filter(
     (s) => !session || s.sessionID === session || s.rootSessionID === session,
   )
   type Entry = Row & { scope: string; running?: boolean }
   const entries = new Map<string, Entry>()
-  const shared = office?.display.shareText !== false
+  const shared = privateChat || office?.display.shareText !== false
   // Inbox events and native user messages can have different IDs. Match each
   // occurrence once, including repeated identical follow-ups in older history.
   const questions = new Set(messages.filter((m) => m.type === 'user'))
@@ -144,6 +145,10 @@ export function records(
       if (match) questions.delete(match)
       const question = shared && (s.text || match?.text)
       put(id, 'user', question || '질문 접수', s.created, scope, question ? 'question' : 'activity')
+    } else if (scope.startsWith('ext-') && (s.timelineKind === 'speech' ||
+      (s.timelineKind === 'execution' && s.status === 'succeeded'))) {
+      const label = s.timelineKind === 'speech' ? '답변 생성 중' : '답변 완료'
+      put((s.lot ?? id) + '/external', speaker, label, s.created, scope, 'activity')
     } else if (s.kind === 'text' || (s.timelineKind === 'speech' && !s.phase)) {
       const mid = s.messageID ?? s.id,
         key = answerRecordId(scope, mid)

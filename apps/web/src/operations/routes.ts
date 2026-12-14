@@ -1,6 +1,12 @@
 export function projectId() {
   return location.pathname.match(/^\/p\/([\w-]+)(?:\/|$)/)?.[1] ?? 'default'
 }
+export type Engine = 'opencode' | 'openwebui' | 'hermes'
+export const engineNames = { opencode:'OpenCode', openwebui:'Open WebUI', hermes:'Hermes' }
+export function selectedEngine(): Engine {
+  const id = projectId()
+  return id === 'openwebui' || id === 'hermes' ? id : 'opencode'
+}
 export function conversationId(path: string) {
   const segment = /^\/c\/([^/?]+)\/?$/.exec(path.split('?')[0])?.[1]
   if (!segment) return

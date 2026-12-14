@@ -1,9 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { monitorStyle, monitorTask } from '../dist/monitors.js'
+import { briefingToolCount, monitorStyle, monitorTask } from '../dist/monitors.js'
 import { assertOffice, createDefaultOffice } from '@agent-office/world'
 
 const styles = ['claude', 'opencode', 'codex', 'windows']
+
+test('meeting screen counts tool results without a start, and each paired call only once', () => {
+  const cues = [
+    { kind: 'request' }, { kind: 'handoff' }, { kind: 'work', toolCall: 'a' },
+    { kind: 'result', toolCall: 'a' }, { kind: 'result', toolCall: 'b' },
+    { kind: 'error', toolCall: 'c' }, { kind: 'error' }, { kind: 'complete' },
+  ]
+  assert.equal(briefingToolCount(cues), 3)
+  assert.equal(briefingToolCount([{ kind: 'work', id: 'legacy' }]), 1)
+})
 
 test('random screens distribute across all styles and reproduce by item, panel and task', () => {
   const counts = new Map(styles.map(style => [style, 0]))

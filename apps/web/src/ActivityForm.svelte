@@ -6,7 +6,7 @@
   } from '@agent-office/world/scene'
   import { api } from './api'
   import { mcpStatusLabel, type Runtime } from './runtime-forms'
-  import { projectLink } from './operations/routes'
+  import { engineNames, projectLink, selectedEngine } from './operations/routes'
   import ActivityAdvanced from './ActivityAdvanced.svelte'
   import MotionIllustration from './MotionIllustration.svelte'
   import type { MotionPreviewRequest } from './MotionPreview.svelte'
@@ -19,6 +19,8 @@
     openSpace: (path: string) => Promise<void>
   } = $props()
 
+  const engine = selectedEngine()
+  const external = engine !== 'opencode'
   type Inventory = Pick<Runtime, 'tools' | 'mcp' | 'registry'>
   type HistoryTool = Pick<Tool, 'server' | 'tool'>
   type Mapping = ReturnType<typeof motionMapping>
@@ -46,6 +48,7 @@
     (tool): tool is Runtime['tools'][number] & { source: 'live' | 'history' } => tool.source !== 'registered',
   ))
   const rows = $derived(mergeMotionTools(motionTools, history)
+    .filter(tool => !external || tool.source !== 'builtin')
     .map(tool => ({
       ...motionMappingView(draft, tool), tool, key: JSON.stringify([tool.server, tool.tool]),
       identity: tool.server ? tool.server + ':' + tool.tool : tool.tool,
@@ -243,7 +246,9 @@
   </div>
   <div class="inventory-note">
     <div>
-      {#if loading}<p role="status">OpenCode 도구 목록과 호출 기록을 불러오는 중…</p>
+      {#if external}<p role="status">{engineNames[engine]}에서 {loading ? '호출 기록을 불러오는 중…' :
+        inventoryError ? '도구 목록을 불러오지 못했습니다.' : '사용한 도구를 표시합니다. 변경 사항은 현장 연출에만 적용됩니다.'}</p>
+      {:else if loading}<p role="status">OpenCode 도구 목록과 호출 기록을 불러오는 중…</p>
       {:else if inventoryError}<p role="status">OpenCode 도구 목록을 불러오지 못했습니다. {inventoryError} 확인된 호출 기록과 기본 도구를 표시합니다.</p>
       {:else if !inventory?.registry}<p role="status">OpenCode가 실시간 도구 목록을 제공하지 않아 호출 기록과 기본 도구를 표시합니다.</p>{/if}
       {#if historyError}<p role="status">도구 통계에서 호출 기록을 가져오지 못했습니다.</p>{/if}
@@ -269,16 +274,16 @@
       {:else}
         {#each groups as { server, tools, view, sample, rule } (server)}
           {@const visible = tools.filter(matchesFilter)}
-          {@const name = server ?? '기본 도구'}
+          {@const name = server ?? (external ? engineNames[engine] + ' 도구' : '기본 도구')}
           {@const key = JSON.stringify(server)}
-          {@const expanded = !(collapsed[key] ?? (filter === 'all' && server === null))}
+          {@const expanded = !(collapsed[key] ?? (!external && filter === 'all' && server === null))}
           {@const status = inventory?.mcp.find(entry => entry.name === server)?.status}
           {@const showDefault = view && matchesFilter(view) ? view : undefined}
           {#if filter === 'all' || visible.length || showDefault}
             <tbody>
               <tr class="group-row">
                 <th scope="rowgroup" colspan={showDefault ? 1 : 5}>
-                  <button type="button" class="disclosure" aria-label={server === null ? '기본 도구 목록' : name + ' 도구 목록'}
+                  <button type="button" class="disclosure" aria-label={server === null ? name + ' 목록' : name + ' 도구 목록'}
                     aria-expanded={expanded} onclick={() => { collapsed[key] = expanded }}>
                     <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                     <span><strong>{name}</strong>

@@ -8,6 +8,7 @@ import { capabilityDisabled, capabilityPolicy, nativePermissionAction } from '@a
 import { nativeConfig, runtimePolicies } from './native-catalog.js'
 import { configSource } from './project-routes.js'
 import { body, HttpError, isObject, json } from './transport.js'
+import { serviceSecret } from './service-env.js'
 
 type Fields = Record<string, unknown>
 const record = (x: unknown): Fields => (isObject(x) ? x : {})
@@ -204,7 +205,7 @@ export async function testProvider(req: IncomingMessage, res: ServerResponse, fi
     if (env) {
       if (key !== stored.apiKey || stored.baseURL !== input.baseURL)
         throw new HttpError(422, 'env · 이 주소와 환경 참조를 먼저 프로젝트에 저장하세요.')
-      if (/^(?:AGENT_OFFICE_ADMIN_PASSWORD|AGENT_OFFICE_OPENCODE_PASSWORD|OPENCODE_PASSWORD)$/i.test(env[1]))
+      if (serviceSecret(env[1]))
         throw new HttpError(422, '이 서비스 환경 변수는 사용할 수 없습니다.')
       key = process.env[env[1]]
       if (!key) throw new HttpError(422, 'env · 브리지 환경에 해당 키가 설정되어 있지 않습니다.')

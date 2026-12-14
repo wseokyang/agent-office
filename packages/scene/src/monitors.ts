@@ -4,6 +4,17 @@ import { createMonitorAtlas, screenStyles, tileHeight, tileWidth } from './monit
 import type { QuestionCue } from './interaction.js'
 
 type Mode = Office['display']['monitorScreen']
+// A result can be the first observed event for a tool. Count its identity once,
+// including errors and cancellations, regardless of which phases arrived.
+export function briefingToolCount(events: readonly QuestionCue[]) {
+  const calls = new Set<string>()
+  for (const event of events) {
+    if (event.toolCall) calls.add(event.toolCall)
+    else if (event.kind === 'work') calls.add(event.id)
+  }
+  return calls.size
+}
+
 export function monitorStyle(mode: Mode, item: string, slot: string, task: string) {
   if (mode && mode !== 'random') return mode
   const hash = sceneHash(JSON.stringify([item, slot, task]))
@@ -94,8 +105,12 @@ export class OfficeMonitors {
       ctx.font = '600 78px "IBM Plex Sans KR",sans-serif'
       ctx.fillStyle = '#ffffff'
       ctx.fillText('조사 브리핑', 55, 177)
-      const metrics = [['handoff', '위임'], ['work', '도구'], ['error', '오류']]
-      metrics.forEach(([kind, title], i) => {
+      const metrics = [
+        ['위임', events.filter(e => e.kind === 'handoff').length],
+        ['도구', briefingToolCount(events)],
+        ['오류', events.filter(e => e.kind === 'error').length],
+      ] as const
+      metrics.forEach(([title, count], i) => {
         const x = 55 + 292 * i
         ctx.fillStyle = '#21495d'
         ctx.fillRect(x, 216, 270, 142)
@@ -104,7 +119,7 @@ export class OfficeMonitors {
         ctx.fillText(title, x+20, 303)
         ctx.fillStyle = '#ffffff'
         ctx.font = '600 68px "IBM Plex Sans KR",sans-serif'
-        ctx.fillText(String(events.filter(e => e.kind === kind).length), x+150, 309, 108)
+        ctx.fillText(String(count), x+150, 309, 108)
       })
       const map = new T.CanvasTexture(board)
       map.colorSpace = T.SRGBColorSpace

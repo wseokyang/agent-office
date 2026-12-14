@@ -98,7 +98,7 @@ export function questionTrails(steps: readonly Step[], office: Office, assignmen
       const state = failed ? 'error' : cancelled ? 'cancel' : step.kind === 'tool.start' ? 'work' : 'result'
       const title = [(office.display.shareText ? job?.label : undefined) ?? office.activities[job?.activity ?? '']?.verb ?? '도구 실행',
         state === 'work' ? '중' : state === 'result' ? '완료' : label].join(' ')
-      add(state, who, title, { place: job?.place ?? undefined, row: failed || cancelled ? row + '/error' : row })
+      add(state, who, title, { toolCall: row, place: job?.place ?? undefined, row: failed || cancelled ? row + '/error' : row })
     } else if (step.kind === 'text' && isRoot) {
       const mid = step.messageID ?? step.id
       add('answer', who || owner, '답변 도착', { row: answerRecordId(root, mid), answer: { sessionID: root, messageID: mid } })

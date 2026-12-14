@@ -37,5 +37,13 @@
 !opencode/demo/team.demo.json
 !scripts/
 !scripts/run.sh
+!integrations/
+!integrations/check.py
+!integrations/openwebui/
+!integrations/openwebui/agent_office.py
+!integrations/hermes/
+!integrations/hermes/agent-office/
+!integrations/hermes/agent-office/plugin.yaml
+!integrations/hermes/agent-office/__init__.py
 **/.env
 **/.env.*

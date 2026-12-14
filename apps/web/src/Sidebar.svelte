@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import ProjectSwitcher from './operations/ProjectSwitcher.svelte'
-  import { projectLink, type Project } from './operations/routes'
+  import EngineSelect from './operations/EngineSelect.svelte'
+  import { selectedEngine, projectLink, type Project } from './operations/routes'
   import AgentRegistryWarning from './AgentRegistryWarning.svelte'
   import Icon from './Icon.svelte'
   import type { Session } from './api'
@@ -131,6 +132,7 @@
       ><Icon name="panel" /></button
     >
   </div>
+  <EngineSelect />
   {#if !observing}
     {#if selecting}
       <div class="selection-tools">
@@ -169,7 +171,7 @@
               if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) void openContext(event, s)
             }}
             ><span>{s.title || '새 대화'}</span><small
-              >{!canEdit && !observing ? '다시 보기 · ' : ''}{new Date(s.time.updated).toLocaleTimeString('ko-KR', {
+              >{!canEdit && !observing && !s.writable ? '다시 보기 · ' : ''}{new Date(s.time.updated).toLocaleTimeString('ko-KR', {
                 hour: '2-digit',
                 minute: '2-digit',
                 hour12: false,
@@ -203,7 +205,7 @@
   </div>
   <footer>
     <div class="connection">
-      <ProjectSwitcher {projects} {route} fallback={project} />
+      {#if selectedEngine() === 'opencode'}<ProjectSwitcher {projects} {route} fallback={project} />{/if}
       <small><i class:online class:drift={registryCount > 0}></i>{connection}</small>
       <AgentRegistryWarning count={registryCount} names={registryNames} />
     </div>

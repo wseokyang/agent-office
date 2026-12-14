@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { teamQuestion } from '../src/team-question.ts'
+import { arrivalMotion, teamQuestion } from '../src/team-question.ts'
 
 const prompt = { id: 'event', lot: 'root:turn', kind: 'session.status', sessionID: 'root', timelineKind: 'prompt', status: 'started', created: 11, partId: 'spkg' }
 const done = { ...prompt, id: 'done', timelineKind: 'execution', status: 'succeeded', created: 30 }
 const office = { parts: [{ id: 'spkg' }, { id: 'cpkg' }], routing: { defaultPartId: 'cpkg', rules: [] } }
+
+test('a fast external response still shows departures after a late frame without changing timestamps', () => {
+  const fast = teamQuestion([prompt, done], office)
+  const animate = arrivalMotion()
+  const visual = animate(fast, 8500)
+  assert.equal(visual.startedAt, 8500)
+  assert.equal(visual.finishedAt, 10000)
+  assert.equal(animate(fast, 30000).finishedAt, 10000)
+  assert.equal(fast.startedAt, 11)
+  assert.equal(fast.finishedAt, 30)
+  assert.equal(arrivalMotion(fast)(fast, 12000), undefined)
+})
+
+test('interleaved external questions keep their first local frame and the normal duration of long jobs', () => {
+  const animate = arrivalMotion()
+  const active = teamQuestion([prompt], office)
+  assert.equal(animate(active, 50).startedAt, 50)
+  assert.equal(animate({ ...active, id: 'second' }, 1200).startedAt, 1200)
+  assert.equal(animate(active, 1400).startedAt, 50)
+  assert.equal(animate({ ...active, finishedAt: 99000 }, 4400).finishedAt, 4400)
+})
 
 test('live and replay use the same native turn without modifying any record', () => {
   const events = [prompt, { ...done, sessionID: 'sub', parentSessionID: 'root' }]

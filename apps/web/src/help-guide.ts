@@ -3,6 +3,8 @@ type GuideTopic = { title: string; description?: string; screens?: string[]; lin
 const topics: GuideTopic[] = [
   { title: '질문하기', screens: ['/'],
     description: '사이드바에서 새 대화를 누르고 조사할 내용을 입력하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 처음 보낼 때 관리자 로그인이 필요합니다.' },
+  { title: '실행 엔진과 외부 질문', screens: ['/'],
+    description: '사이드바의 실행 엔진 선택에서 OpenCode, Open WebUI, Hermes를 전환합니다. 외부 질문을 보려면 연결 방법 및 설치 파일에서 필터 또는 플러그인을 받아 해당 플랫폼에 설정하세요. 새 질문 따라가기가 켜져 있으면 접수할 때 담당자를 비춥니다. 대화 원문은 원래 플랫폼에서 확인하세요.' },
   { title: '파트 칩과 질문 라우팅', screens: ['/settings/routing'], link: '/settings/routing',
     description: '질문 입력창 아래에서 담당 파트와 선택 이유를 확인하거나 담당을 직접 바꿀 수 있습니다. 관리자 설정의 라우팅에서 배분 방식을 선택하세요. 규칙을 쓰는 방식에서는 HBM 질문을 S.PKG 파트로 바로 보낼 수 있습니다.' },
   { title: '3D 현장과 위치 보기', screens: ['/scene'],

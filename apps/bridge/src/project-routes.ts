@@ -9,6 +9,7 @@ import { needsFullConfirmation } from '@agent-office/opencode-adapter/permission
 import type { PermissionTool } from '@agent-office/opencode-adapter/permissions'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { HttpError, isObject, object, body, json, matchesPassword } from './transport.js'
+import { serviceSecret } from './service-env.js'
 import { agentSettings, masked, settingsConfig } from './config-view.js'
 import type { PermissionConfirmations } from './permission-confirmation.js'
 
@@ -60,9 +61,7 @@ function assertCredentialChanges(
     if (
       typeof value === 'string' &&
       (value.includes('{file:') ||
-        /\{env:(?:AGENT_OFFICE_ADMIN_PASSWORD|AGENT_OFFICE_OPENCODE_PASSWORD|OPENCODE_PASSWORD)\}/i.test(
-          value,
-        ))
+        [...value.matchAll(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/gi)].some(match => serviceSecret(match[1])))
     )
       throw new HttpError(422, 'API 키는 공급자 환경 참조 또는 쓰기 전용 입력으로 지정하세요.')
     if (Array.isArray(value))
