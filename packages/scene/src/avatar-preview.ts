@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { TeamCharacter } from './models.js'
 import type { AvatarLook } from './avatar.js'
-import { suitAt } from './logic.js'
+import { suitAt, workProp } from './logic.js'
+import type { Personality } from '@agent-office/world/scene'
+import { mannerisms } from './interaction.js'
 
 export function avatarPreview(host: HTMLElement, look: AvatarLook) {
   const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' })
@@ -48,6 +50,7 @@ export function avatarPreview(host: HTMLElement, look: AvatarLook) {
     clip = '',
     changed = false
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  let gestureUntil = 0
   renderer.setAnimationLoop((now) => {
     if (now - previous < 33) return
     const dt = Math.min((now - previous) / 1000, 0.08)
@@ -66,11 +69,27 @@ export function avatarPreview(host: HTMLElement, look: AvatarLook) {
           model.setState('idle')
         }
       }
-    } else if (!reduced.matches) model.tick(dt)
+    } else if (!reduced.matches) {
+      if (gestureUntil && now >= gestureUntil) {
+        gestureUntil = 0
+        void model.setProp(null)
+        model.setState('idle')
+      }
+      model.tick(dt)
+    }
     renderer.render(scene, camera)
   })
   return {
     update: (value: AvatarLook) => model.setAvatar(value),
+    habit(trait: Personality) {
+      if (reduced.matches || clip) return
+      const habit = mannerisms[trait].habit
+      // The portrait stands on a plinth, so keep the lower body standing.
+      const name = habit === 'read_screen' ? 'standing:read_screen' : habit === 'wait_tap_foot' ? 'wave' : habit
+      gestureUntil = performance.now() + 2800
+      model.setState(name)
+      void model.setProp(workProp(name))
+    },
     async gown(name: string) {
       await model.ready
       await model.setSuit(false)

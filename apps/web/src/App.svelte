@@ -25,6 +25,9 @@
   import CoachTour from './CoachTour.svelte'
   import type { TourKind, TourStep } from './help-guide'
   import ScenePane from './ScenePane.svelte'
+  import LifeHub from './life/LifeHub.svelte'
+  import type { LifeSnapshot, MascotView } from '@agent-office/world/scene'
+  import type { SceneStatus } from '@agent-office/scene'
   import RecordPanel from './Record.svelte'
   import Icon from './Icon.svelte'
   import {
@@ -155,6 +158,11 @@
     }))
   }
   let Settings = $state.raw<typeof import('./Settings.svelte').default>()
+  let lifeHub = $state<LifeHub>()
+  let life = $state.raw<LifeSnapshot>()
+  let mascot = $state.raw<MascotView>()
+  let petStatus = $state.raw<SceneStatus['mascot']>()
+  const lifeRevision = $derived(scene.timeline.findLast(s => s.kind === 'delegation')?.id)
   let pane = $state<ScenePane>(),
     dialog: HTMLDialogElement,
     modal = $state<'login' | 'rename' | 'delete' | 'places' | ''>(''),
@@ -840,6 +848,10 @@
     }
   }
   function pick(id: string) {
+    if (id === '@mascot') {
+      void lifeHub?.open()
+      return
+    }
     selected = id
     if (openObject(id, active)) return
     const row = rows.findLast((r) => r.actor === id || r.place === id)
@@ -1015,6 +1027,11 @@
               aria-label="사람 또는 장소 선택"
               onclick={() => openModal('places')}>⌄</button
             >
+            {#if office}
+              <LifeHub bind:this={lifeHub} {office} bind:life bind:mascot {petStatus} {password} {guard}
+                revision={JSON.stringify([lifeRevision, deleted.size, office.parts.map(p => p.memberIds)])}
+                locate={id => { selected = id; void focus(id) }} />
+            {/if}
             {@render helpButton()}
             <Notifications bellOnly {password} />
           </div>
@@ -1053,6 +1070,7 @@
         <div class="workspace" data-tab={themeMenu ? 'record' : tab}>
           {#if office}<ScenePane
               bind:this={pane}
+              {life} {mascot} bind:petStatus openStaff={actor => void lifeHub?.open(actor)}
               {password}
               {office}
               {scene}

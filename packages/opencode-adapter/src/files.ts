@@ -63,6 +63,7 @@ function permitted(path: string) {
     configNames.includes(path) ||
     path === '.opencode/report-template.html' ||
     path === '.agent-office/office.json' ||
+    path === '.agent-office/life.json' ||
     path === '.agent-office/projects.json' ||
     path === '.agent-office/secrets/notifications.json' ||
     /^\.agent-office\/reports\/\d{4}-\d{2}-\d{2}\.json$/.test(path) ||

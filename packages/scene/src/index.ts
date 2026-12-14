@@ -12,11 +12,15 @@ import type { TeamActivity, TeamQuestion } from './team-activity.js'
 export type { TeamActivity, TeamQuestion } from './team-activity.js'
 export type { QuestionCue } from './interaction.js'
 import { People } from './people.js'
+import { OfficeMascot } from './mascot.js'
+import type { MascotView, PetMood, StaffLife } from '@agent-office/world/scene'
+export { mascotPreview } from './mascot-preview.js'
 import { QuestionCarrier } from './question-carrier.js'
 import type { QuestionCue } from './interaction.js'
 import { cameraExtent, clampTarget, pickedEntity } from './logic.js'
 
 export interface SceneStatus {
+  mascot?: { mood: PetMood; target?: string }
   office: number
   fab: number
   running: number
@@ -64,6 +68,14 @@ export function createScene(
   })
   const bubbles = new WorkBubbles(host, onBubble)
   scene.add(people.group)
+  const pet = new OfficeMascot(office, navigation)
+  scene.add(pet.group)
+  const petName = document.createElement('button')
+  petName.type = 'button'
+  petName.hidden = true
+  petName.className = 'pet-tag'
+  petName.onclick = () => onPick('@mascot')
+  host.append(petName)
   let replayTime: number | undefined
   let playbackRate = 0, playbackAnchor = 0, anchorTime = 0
   const questionClock = () => replayTime === undefined ? Date.now() : anchorTime + (performance.now() - playbackAnchor) * playbackRate
@@ -148,6 +160,7 @@ export function createScene(
   }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const object = (id: string) => {
+    if (id === '@mascot') return pet.group.visible ? pet.group : undefined
     const actor = people.actors.get(id)
     return actor ? (actor.model.object.parent ? actor.model.object : undefined) : site.entities.get(id)
   }
@@ -258,6 +271,11 @@ export function createScene(
   }
   function pick(hover: boolean, nearby: T.Object3D[] = []) {
     ray.setFromCamera(pointer, camera)
+    if (pet.group.visible) {
+      actorCenter.copy(pet.group.position).y += .6
+      if (ray.ray.distanceSqToPoint(actorCenter) < 1 && ray.intersectObject(pet.group, true).length)
+        return '@mascot'
+    }
     let roots = pickRoots
     if (hover) {
       let nearInteractive = false
@@ -278,14 +296,14 @@ export function createScene(
   }
   function showHover(id: string) {
     const action = interactiveObjects && officeObjectAction(office.world.items[id]?.type)
-    const title = action ? officeObjectLabels[action] : people.tooltip(id)
+    const title = id === '@mascot' ? petName.title : action ? officeObjectLabels[action] : people.tooltip(id)
     if (canvas.title !== title) {
       if (title) canvas.title = title
       else canvas.removeAttribute('title')
     }
     if (hovered === id) return
     hovered = id
-    canvas.style.cursor = action ? 'pointer' : ''
+    canvas.style.cursor = action || id === '@mascot' ? 'pointer' : ''
     outline.visible = !!action
     const root = action && site.entities.get(id)
     if (root) outline.box.setFromObject(root).expandByScalar(0.035)
@@ -388,12 +406,12 @@ export function createScene(
     const target = object(id)
     if (!target) return
     const { x, z } = target.position
-    const radius = people.actors.has(id) ? 3.2 : 5.6
+    const radius = id === '@mascot' ? 2 : people.actors.has(id) ? 3.2 : 5.6
     frame(
       [x - radius, z - radius, x + radius, z + radius],
       target.position.y + (id.startsWith('oht-') ? -0.7 : 1),
     )
-    following = id === selected && (people.actors.has(id) || id.startsWith('oht-'))
+    following = id === selected && (people.actors.has(id) || id.startsWith('oht-') || id === '@mascot')
   }
   canvas.addEventListener(
     'webglcontextlost',
@@ -427,6 +445,7 @@ export function createScene(
     }
     const passages = people.update(dt, stationary, replayTime !== undefined, questionClock(), reduced.matches,
       reduced.matches ? undefined : shot)
+    if (pet.group.visible) pet.update(dt, stationary, people, cue)
     for (const [id, gate] of site.gates) gate.update(people.openGates.has(id), dt, stationary)
     for (const [id, lock] of site.locks) {
       const passage = passages.get(id)
@@ -441,7 +460,7 @@ export function createScene(
     if (entity) {
       ring.position.copy(entity.position)
       ring.position.y += 0.09
-      ring.scale.setScalar(people.actors.has(selected) || selected.startsWith('oht-') ? 1 : 2.3)
+      ring.scale.setScalar(selected === '@mascot' ? .75 : people.actors.has(selected) || selected.startsWith('oht-') ? 1 : 2.3)
       if (following) {
         const diff = new T.Vector3(
           entity.position.x - controls.target.x,
@@ -472,6 +491,7 @@ export function createScene(
     const actors = [...people.actors.values()].filter((actor) => actor.model.object.parent && (actor.resident || actor.model.object.visible)),
       fab = actors.filter((a) => a.state.suited).length
     const status = {
+      mascot: pet.group.visible ? { mood: pet.mood, target: pet.targetActor } : undefined,
       office: actors.length - fab,
       fab,
       running: fabPlaces.filter(id => state.lights[id] === 'run').length,
@@ -492,7 +512,7 @@ export function createScene(
     controls.update()
     if (pointerOver && time - lastPick >= 100) {
       const nearby = nearPeople()
-      if (hoverDirty || nearby.length || people.actors.has(hovered)) {
+      if (hoverDirty || nearby.length || people.actors.has(hovered) || pet.group.visible) {
         showHover(pick(true, nearby))
         hoverDirty = false
       }
@@ -515,9 +535,28 @@ export function createScene(
     // Keep the briefing board and the person in the current shot readable.
     bubbles.update(people, camera, replayTime, director && cue && (cue.kind === 'complete' ? '' : cue.actor))
     carrier.positionTag(camera)
+    if (pet.group.visible) {
+      projected.copy(pet.group.position).y += 1.7
+      projected.project(camera)
+      const x = (1 + projected.x) * .5 * host.clientWidth
+      const y = (1 - projected.y) * .5 * host.clientHeight
+      petName.hidden = !!director || x < 22 || x > host.clientWidth - 22 || y < 40 ||
+        y > host.clientHeight - 44 || Math.abs(projected.z) > 1
+      if (!petName.hidden) petName.style.transform =
+        'translate(' + Math.round(x) + 'px,' + Math.round(y-3) + 'px) translate(-50%,-100%)'
+    }
     renderer.render(scene, camera)
   })
   return {
+    setStaffLife(life?: StaffLife) { people.setStaffLife(life) },
+    setMascot(value?: MascotView) {
+      pet.set(value)
+      if (!value || !pet.group.visible) { petName.hidden = true; return }
+      petName.textContent = value.name + ' · Lv.' + value.level
+      petName.title = value.name + ' 돌보기'
+      petName.setAttribute('aria-label', petName.title)
+      petName.style.setProperty('--tag-accent', value.accent)
+    },
     setHighlights(enabled: boolean, playing: boolean) {
       if (!enabled) shot = undefined
       else if (shot) shot.playing = playing
@@ -604,6 +643,8 @@ export function createScene(
       renderer.setAnimationLoop(null)
       bubbles.dispose()
       carrier.dispose()
+      petName.remove()
+      pet.dispose()
       people.dispose()
       site.dispose()
       renderer.dispose()

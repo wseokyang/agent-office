@@ -1,6 +1,7 @@
 import { Group, Vector3, MathUtils, type Material } from 'three'
 import {
   deriveNavigation,
+  personalityOf,
   residentActorIds,
   sceneHash,
   zoneOf,
@@ -9,6 +10,7 @@ import {
   type OfficeTheme,
   type Item,
   type Position,
+  type StaffLife,
 } from '@agent-office/world/scene'
 import { planTeamActivity, preparationGown, teamPose, teamTime, type TeamActivity, type TeamQuestion } from './team-activity.js'
 import type { OfficeMonitors } from './monitors.js'
@@ -16,7 +18,10 @@ import { hasStationSeat } from './props/catalog.js'
 import { TeamCharacter } from './models.js'
 import { loadAvatarCatalog, savedLook, themeOutfit } from './avatar.js'
 import { suitAt, workAnimation, workProp } from './logic.js'
-import { briefingPlan, briefingRoom, gestureAt, reactions, type QuestionCue } from './interaction.js'
+import {
+  briefingMotion, briefingPlan, briefingRoom, conversationPose, gestureAt, mannerisms, reactions, StaffEmotes,
+  type Conversation, type QuestionCue,
+} from './interaction.js'
 
 const seatedBreaks = ['seated:neck_stretch', 'seated:coffee_drink', 'seated:think', 'seated:take_notes']
 const standingBreaks = ['neck_stretch', 'look_at_watch', 'think', 'take_notes']
@@ -51,6 +56,14 @@ export class People {
   private claimedSpots = new Map<string, string>()
   private question?: TeamQuestion
   private gestures = reactions([])
+  private cues: readonly QuestionCue[] = []
+  private staff?: StaffLife
+  private conversation?: Conversation
+  private nextConversation = 6
+  private pairCursor = 0
+  private newcomers = new Set<string>()
+  private preview = new Map<string, number>()
+  private emotes = new StaffEmotes()
   private briefing?: ReturnType<typeof briefingPlan>
   readonly meeting?: ReturnType<typeof briefingRoom>
   private tracks?: ReturnType<typeof planTeamActivity>
@@ -93,8 +106,11 @@ export class People {
         for (const spot of item.workSpots) this.chambers.set(id + '/' + spot.id, [id, item])
     }
     this.nav = navigation
+    this.group.add(this.emotes.group)
     for (const id of residentActorIds(office)) {
-      this.actors.set(id, this.spawn(id, previousResidents !== undefined && !previousResidents.has(id)))
+      const arriving = previousResidents !== undefined && !previousResidents.has(id)
+      if (arriving) this.newcomers.add(id)
+      this.actors.set(id, this.spawn(id, arriving))
     }
   }
   private spawn(id: string, enter = false) {
@@ -216,9 +232,76 @@ export class People {
     this.tracks = undefined
   }
   setInteractions(events: readonly QuestionCue[]) {
-    this.gestures = reactions(events.slice(-16))
+    this.cues = events.slice(-16)
+    this.gestures = reactions(this.cues, this.staff)
     if (!this.meeting || this.briefing?.id === events.at(-1)?.id) return
     this.briefing = briefingPlan(this.office, this.meeting.table, events)
+  }
+  setStaffLife(life?: StaffLife) {
+    const previous = this.staff
+    this.staff = life?.enabled ? { ...life, personalities: { ...life.personalities } } : undefined
+    this.gestures = reactions(this.cues, this.staff)
+    if (!this.staff) {
+      this.conversation = undefined
+      this.preview.clear()
+      this.emotes.clear()
+      return
+    }
+    const { personalities, pairs } = this.staff
+    const chat = this.conversation
+    if (chat && !chat.welcome && !pairs.some(p => p.a === chat.a && p.b === chat.b && p.count === chat.count))
+      this.conversation = undefined
+    for (const id of this.actors.keys()) {
+      if (previous && personalityOf(id, previous.personalities) !== personalityOf(id, personalities)) {
+        this.preview.set(id, this.clock)
+        if (chat && (chat.a === id || chat.b === id)) this.conversation = undefined
+      }
+    }
+  }
+  // A desk exchange occupies no path, seat or job queue. Both actors must be
+  // free at once, including the first frame after a real assignment arrives.
+  private updateConversation(allowed: boolean, now: number) {
+    const available = (id: string) => {
+      const actor = this.actors.get(id)
+      return actor?.resident && actor.desk && actor.node === actor.home && !actor.transit && !actor.held &&
+        !actor.state.suited && !actor.jobs.length && !actor.queue.length && !actor.current &&
+        actor.model.object.parent && actor.model.object.visible && !this.poses.has(id) &&
+        !this.activeByActor.has(id) && !this.claimedSpots.has(actor.home) &&
+        !this.preview.has(id) && (this.gestures.get(id)?.end ?? 0) <= now
+    }
+    for (const [id, start] of this.preview) if (this.clock - start >= 3) this.preview.delete(id)
+    if (this.clock > 45) this.newcomers.clear()
+    if (!this.staff || !allowed || this.office.display.teamActivity === false) {
+      this.conversation = undefined
+      return
+    }
+    const chat = this.conversation
+    if (chat && this.clock - chat.start < 4.5 && available(chat.a) && available(chat.b)) return
+    this.conversation = undefined
+    if (this.clock < this.nextConversation) return
+    this.nextConversation = this.clock + 2
+    const start = (a: string, b: string, count: number, welcome: boolean) => {
+      const first = this.actors.get(a)!, second = this.actors.get(b)!
+      const room = (key: string) => this.office.world.items[key.slice(0, key.lastIndexOf('/'))]?.room
+      const remote = !welcome && (room(first.home) !== room(second.home) ||
+        first.model.object.position.distanceTo(second.model.object.position) > 7)
+      this.conversation = { a, b, count, welcome, remote, start: this.clock }
+      this.nextConversation = this.clock + (welcome ? 6 : 20)
+    }
+    for (const id of this.newcomers) {
+      if (!available(id)) continue
+      const p = this.actors.get(id)!.model.object.position
+      const host = [...this.actors].filter(([other]) => other !== id && available(other))
+        .sort(([,a], [,b]) => a.model.object.position.distanceToSquared(p) - b.model.object.position.distanceToSquared(p))[0]
+      if (!host) break
+      this.newcomers.delete(id)
+      return start(host[0], id, 0, true)
+    }
+    const pairs = this.staff.pairs
+    for (let n = 0; n < pairs.length; n++) {
+      const { a, b, count } = pairs[this.pairCursor++ % pairs.length]
+      if (count > 0 && a !== b && available(a) && available(b)) return start(a, b, count, false)
+    }
   }
   private preparationWalk(from: string, to: string, gown?: Assignment['gowning']) {
     const key = JSON.stringify([from, to, !!gown])
@@ -387,6 +470,7 @@ export class People {
     if (this.clock < this.nextBreak) return
     this.nextBreak = this.clock + 38
     const candidates = [...this.actors].filter(([id, a]) =>
+      this.conversation?.a !== id && this.conversation?.b !== id &&
       a.resident && a.desk && !a.held && !a.queue.length && !a.jobs.length && !this.poses.has(id))
       .map(([, actor]) => actor)
     const places = Object.entries(this.office.world.items).filter(
@@ -456,7 +540,10 @@ export class People {
       }
     }
     this.teamActivity.length = 0
-    if (time === undefined && !reduced && (!this.briefing || now > this.briefing.time + 18000)) this.idleErrand()
+    const freeTime = time === undefined && !reduced && !replay && (!this.briefing || now > this.briefing.time + 18000)
+    this.emotes.clear()
+    this.updateConversation(freeTime, now)
+    if (freeTime && this.office.display.teamActivity !== false) this.idleErrand()
     for (const [id, actor] of this.actors) {
       const { model, queue } = actor
       const latest = this.latestByActor.get(id)
@@ -479,7 +566,7 @@ export class People {
         actor.queue.length = actor.jobs.length = 0
         actor.current = ''
         actor.node = seat.node
-        const clip = shot && shot.elapsed > 2.3 ? closingClip(seat.clip) : seat.clip
+        const clip = shot && shot.elapsed > 2.3 ? closingClip(seat.clip) : briefingMotion(seat.clip, id, this.staff)
         actor.state = { phase: '결과 브리핑', place: meeting.table, motion: clip, suited: false }
         model.object.position.set(...this.nav.nodes[seat.node])
         model.object.rotation.y = seat.yaw
@@ -623,7 +710,8 @@ export class People {
         if (go.at(-1)?.node === seat.node && back.at(-1)?.node === actor.home) {
           actor.errand = true
           actor.briefing = meeting.id
-          queue.push(...go, { phase: '결과 브리핑', clip: seat.clip, yaw: seat.yaw, place: meeting.table, duration: 9 },
+          queue.push(...go, { phase: '결과 브리핑', clip: briefingMotion(seat.clip, id, this.staff),
+            yaw: seat.yaw, place: meeting.table, duration: 9 },
             { phase: '결과 브리핑', clip: closingClip(seat.clip), place: meeting.table, duration: 1.8 }, ...back)
         }
       }
@@ -639,8 +727,35 @@ export class People {
         model.object.rotation.y = actor.yaw
         const idle = this.clock + actor.idle
         const breaks = actor.desk ? seatedBreaks : standingBreaks
-        const clip = motion ?? (idle % 24 < 3 ? breaks[Math.floor(idle / 24) % breaks.length]
+        let clip = motion ?? (idle % 24 < 3 ? breaks[Math.floor(idle / 24) % breaks.length]
           : actor.desk ? ['typing', 'mouse_click', 'sit_idle'][Math.floor(idle / 7) % 3] : 'idle')
+        let glance = 0
+        if (this.staff && !motion && freeTime && actor.resident && actor.desk && actor.node === actor.home &&
+          !native && !actor.held && model.object.parent && model.object.visible) {
+          const character = personalityOf(id, this.staff.personalities)
+          const style = mannerisms[character]
+          const chat = this.conversation
+          const pose = chat && conversationPose(chat, id, this.clock, character)
+          const preview = this.preview.get(id)
+          const age = preview === undefined ? idle % 14 : this.clock - preview
+          if (chat && pose) {
+            const peer = this.actors.get(pose.peer)!
+            const name = this.office.avatars[pose.peer]?.displayName ?? pose.peer.slice(6)
+            const there = peer.model.object.position, here = model.object.position
+            const angle = Math.atan2(there.x - here.x, there.z - here.z) - actor.yaw
+            glance = pose.glance * MathUtils.clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -1.1, 1.1)
+            actor.state.phase = pose.phase + (chat.remote ? ' 통화' : '') + ' · ' + name
+            clip = pose.clip
+            this.emotes.show(chat.count >= 3 ? 'heart' : 'spark', id, here, this.clock - chat.start)
+          } else if (age < 3) {
+            actor.state.phase = style.title
+            clip = style.habit === 'read_screen' ? 'read_screen' : 'seated:' + style.habit
+            if (character === 'inventor' && age >= 1.5) {
+              clip = 'seated:point'
+              this.emotes.show('idea', id, model.object.position, age - 1.5)
+            } else if (character === 'eager') this.emotes.show('spark', id, model.object.position, age)
+          }
+        }
         // Turn towards the colleague only when standing freely. Seated actors
         // keep their authored chair transform and use upper-body clips instead.
         const peer = motion && gesture?.peer && this.actors.get(gesture.peer)?.model.object
@@ -651,7 +766,7 @@ export class People {
         actor.state.motion = clip
         model.setState(clip)
         void model.setProp(workProp(clip))
-        model.tick(dt)
+        model.tick(dt, undefined, glance)
         continue
       }
       const lock =
@@ -763,6 +878,7 @@ export class People {
     return false
   }
   dispose() {
+    this.emotes.dispose()
     for (const actor of this.actors.values()) actor.model.dispose()
   }
 }

@@ -12,6 +12,7 @@
   import type { avatarPreview } from '@agent-office/scene/avatar-preview'
   import { gowns } from './office-settings'
   import { randomLook } from './avatar-random'
+  import { dress, officeLooks, wearing, type LookOverrides, type OfficeLook } from './office-looks'
   let {
     av = $bindable(),
     actor,
@@ -30,6 +31,9 @@
     host = $state<HTMLDivElement>()
   let preview = $state.raw<ReturnType<typeof avatarPreview>>()
   let look = $derived(catalog && av ? savedLook(catalog, av) : undefined)
+  let outfitOnly = $state(false)
+  let beforeDressing = $state.raw<LookOverrides>()
+  let selectedStyle = $derived(look && officeLooks.find(style => wearing(look!, style, outfitOnly)))
   const labels: Record<string, string> = {
     body: '체형',
     eyes: '눈',
@@ -81,16 +85,31 @@
     return `url('/assets/characters/parts/thumbnails.webp') ${x}% ${y}% / ${columns * 100}% ${rows * 100}%`
   }
   function part(key: string, value: string | string[]) {
+    beforeDressing = undefined
     av.parts = { ...av.parts, [key]: value }
   }
   function color(key: string, value: string) {
+    beforeDressing = undefined
     av.colors = { ...av.colors, [key]: value }
   }
   function shuffle() {
     if (!catalog) return
+    beforeDressing = undefined
     const next = randomLook(catalog)
     av.parts = { ...av.parts, ...next.parts }
     av.colors = { ...av.colors, ...next.colors }
+  }
+  function chooseStyle(style: OfficeLook) {
+    if (!writable) return
+    beforeDressing ??= { parts: av.parts, colors: av.colors }
+    Object.assign(av, dress(beforeDressing, style, outfitOnly))
+    preview?.reset()
+  }
+  function restoreStyle() {
+    if (!writable || !beforeDressing) return
+    Object.assign(av, beforeDressing)
+    beforeDressing = undefined
+    preview?.reset()
   }
 </script>
 
@@ -98,6 +117,43 @@
   <section class="form-card avatar-panel" aria-label="외형 미리보기">
     <h3>{av.displayName || actor || '새 에이전트'}</h3>
     <div class="avatar-preview" bind:this={host}></div>
+    {#if catalog && look}
+      <div class="wardrobe" role="group" aria-label="직원 옷장">
+        <div class="wardrobe-actions">
+          <strong>직원 옷장</strong>
+          <label><input type="checkbox" checked={outfitOnly} disabled={!writable}
+            onchange={e => {
+              const active = selectedStyle
+              outfitOnly = e.currentTarget.checked
+              if (beforeDressing && active) chooseStyle(active)
+            }} />의상만 변경</label>
+          <button type="button" disabled={!writable || !beforeDressing} onclick={restoreStyle}>선택 전으로</button>
+        </div>
+        <div class="styles">
+          {#each officeLooks as style (style.name)}
+            <button type="button" disabled={!writable} aria-pressed={style === selectedStyle}
+              onclick={() => chooseStyle(style)}>
+              <span class="swatch" aria-hidden="true" style:background={outfitOnly
+                ? thumbnail(catalog, 'top', style.parts.top)
+                : thumbnail(catalog, 'hair', style.parts.hair)}></span>
+              <span class="style-label">
+                {style.name}
+                <span class="palette" aria-hidden="true">
+                  {#each [style.colors.top, style.colors.topAccent, style.colors.bottom, style.colors.shoes] as shade}
+                    <i style:background={shade}></i>
+                  {/each}
+                </span>
+              </span>
+            </button>
+          {/each}
+        </div>
+        <small aria-live="polite">
+          {#if selectedStyle}{selectedStyle.name} · {/if}
+          {outfitOnly ? '상의, 하의, 신발과 해당 색상만 바꿉니다.' : '피부색을 유지하며 머리와 의상, 액세서리까지 바꿉니다.'}
+          에이전트 저장을 누르면 적용됩니다. 계절 테마 의상이 켜져 있으면 현장의 상의가 달라질 수 있습니다.
+        </small>
+      </div>
+    {/if}
     <label
       >방진복 착용 동작<select aria-label="방진복 착용 동작" disabled={!writable} bind:value={av.gowning}>
         {#each Object.entries(gowns) as [id, label]}<option value={id}>{label}</option>{/each}
@@ -133,6 +189,7 @@
         >아바타 프리셋<select
           aria-label="아바타 프리셋"
           disabled={!writable || !catalog}
+          onchange={restoreStyle}
           bind:value={av.preset}
         >
           {#each [...new Set([av.preset, ...Object.keys(catalog?.presets ?? {})])] as id}<option>{id}</option
@@ -213,3 +270,34 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .avatar-panel, .wardrobe { grid-template-columns: minmax(0, 1fr); }
+  .wardrobe { container-type: inline-size; display: grid; gap: 8px; }
+  .wardrobe-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .wardrobe-actions strong { font-size: 14px; margin-right: auto; }
+  .wardrobe .wardrobe-actions label { display: inline-flex; align-items: center; flex-direction: row; cursor: pointer; }
+  .wardrobe-actions button { font-size: 12px; padding: 3px 7px; min-height: 30px; }
+  .styles { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .styles button {
+    display: flex; gap: 7px; align-items: center; padding: 5px 7px; min-height: 46px;
+    text-align: start; font-size: 12px; line-height: 1.4; font-weight: 500; word-break: keep-all;
+  }
+  .styles button[aria-pressed=true] {
+    background: var(--sel); border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue);
+  }
+  .swatch { width: 32px; height: 32px; border-radius: 50%; flex: none; }
+  .style-label { display: grid; gap: 4px; flex: 1; }
+  .palette { display: flex; border-radius: 3px; overflow: hidden; }
+  .palette i { flex: 1; height: 5px; }
+  .wardrobe small { font-size: 12px; }
+  .avatar-panel .inline-actions { flex-wrap: wrap; }
+  @container (min-width: 490px) {
+    .styles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @container (max-width: 246px) {
+    .styles button { flex-direction: column; align-items: stretch; }
+    .swatch { align-self: center; }
+    .style-label { text-align: center; }
+  }
+</style>

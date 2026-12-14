@@ -1,13 +1,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import type { Office } from '@agent-office/world/scene'
+  import { personalityOf, personalities, residentActorIds, type LifeSnapshot, type Office } from '@agent-office/world/scene'
   import { activityStatus, agentName, showActivitySceneLine, type AgentActivity } from './agent-activity'
   import { failureMessage } from '@agent-office/opencode-adapter/failure'
   import { placeLabel } from './place-labels'
   import FailureDetail from './FailureDetail.svelte'
   import Icon from './Icon.svelte'
 
-  let { actor, office, activity, place, phase, scenePhase, work, motion, suited, at, password = '', close, select, openChat, showEvidence, activityActions }: {
+  let { actor, office, life, openStaff, activity, place, phase, scenePhase, work, motion, suited, at, password = '', close, select, openChat, showEvidence, activityActions }: {
+    life?: LifeSnapshot
+    openStaff?: (actor: string) => void
     actor: string
     office: Office
     activity: AgentActivity
@@ -83,6 +85,11 @@
     </div>
   </div>
   <div class="activity-body">
+    {#if life && openStaff && residentActorIds(office).has(actor)}
+      <button class="staff-card" onclick={() => openStaff?.(actor)}>
+        <Icon name="people" /> {personalities[personalityOf(actor,life.state.personalities)][0]} · 성격과 관계
+      </button>
+    {/if}
     <section aria-label="지금 하는 일">
       <h3>지금 하는 일</h3>
       {#if activity.failure}
@@ -180,6 +187,7 @@
 </aside>
 
 <style>
+  .staff-card { display: flex; gap: 7px; align-items: center; margin: 8px 14px; }
   .agent-activity {
     position: relative;
     inset: auto;

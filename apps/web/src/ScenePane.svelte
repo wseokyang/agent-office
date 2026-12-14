@@ -1,7 +1,7 @@
 <script lang="ts">
   import { officeThemeView } from './office-theme.svelte'
   import { tick, untrack, type Snippet } from 'svelte'
-  import { residentActorIds, type Office } from '@agent-office/world/scene'
+  import { residentActorIds, type Office, type LifeSnapshot, type MascotView } from '@agent-office/world/scene'
   import type { Bubble, LightMode, SceneStatus, SiteView } from '@agent-office/scene'
   import { officeObjectAction, officeObjectLabels, type OfficeObjectAction } from '@agent-office/scene/office-objects'
   import { teamQuestion } from './team-question'
@@ -13,6 +13,10 @@
   import { deriveAgentActivity } from './agent-activity'
   let {
     office,
+    life,
+    mascot,
+    petStatus = $bindable(),
+    openStaff,
     scene,
     selected,
     dark,
@@ -33,6 +37,10 @@
     activityActions,
   }: {
     office: Office
+    life?: LifeSnapshot
+    mascot?: MascotView
+    petStatus?: SceneStatus['mascot']
+    openStaff?: (actor: string) => void
     scene: Display
     selected: string
     dark: boolean
@@ -115,6 +123,11 @@
     }
   })
   $effect(() => view?.setState(scene, at))
+  $effect(() => view?.setStaffLife(life && {
+    enabled: life.state.enabled, personalities: life.state.personalities, pairs: life.pairs,
+  }))
+  $effect(() => view?.setMascot(mascot))
+  $effect(() => { petStatus = status.mascot })
   let question = $derived(teamQuestion(scene.timeline, office))
   $effect(() => view?.setTeamQuestion(question))
   $effect(() => view?.setPlaybackRate(playbackRate))
@@ -124,9 +137,21 @@
   $effect(() => view?.setDark(dark))
   $effect(() => view?.setLighting(lightOverride || undefined))
   $effect(() => view?.filterPart(part?.id ?? ''))
+  let pendingFocus = $state('')
+  $effect(() => {
+    if (view && pendingFocus) {
+      view.focus(pendingFocus)
+      pendingFocus = ''
+    }
+  })
   export function focusFab() { view?.focusFab() }
-  export function focus(id: string) {
-    view?.focus(id)
+  export async function focus(id: string) {
+    if (id.startsWith('agent/') && part && !part.memberIds.includes(id)) {
+      partId = ''
+      await tick()
+    }
+    if (!view) pendingFocus = id
+    else view.focus(id)
   }
   let label = $derived(
     office.avatars[selected]?.displayName ??
@@ -240,7 +265,7 @@
         </button>
       {/if}
     </div>
-    {#if selected && !activity}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
+    {#if selected && !activity && selected !== '@mascot'}<div class="callout" data-phase={status.phase} data-place={status.place} data-motion={status.motion} data-suited={status.suited}>
         <b>{label}</b>{#if phase}<small
             >{phase.includes('에어샤워') ? '' : (office.world.items[status.place ?? '']?.label ?? '')}
             {status.workLabel ?? ''} {phase}</small
@@ -260,7 +285,7 @@
   {/if}
   </div>
   {#if activity}
-    <AgentActivity actor={selected} {office} {activity} place={status.place} {phase} scenePhase={status.phase}
+    <AgentActivity actor={selected} {office} {life} {openStaff} {activity} place={status.place} {phase} scenePhase={status.phase}
       work={status.workLabel} motion={status.motion} suited={status.suited} {at} {password}
       close={closeActivity} select={selectAgent} {openChat} {showEvidence} {activityActions} />
   {/if}

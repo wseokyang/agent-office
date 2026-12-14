@@ -574,6 +574,8 @@ dialog select {
   }
   .views {
     width: 100%;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
   .mobile-tabs {
     display: flex;
@@ -617,6 +619,11 @@ dialog select {
   .compose .primary {
     min-height: 44px;
   }
+}
+@media (max-width: 480px) {
+  .viewer .views { gap: 4px; }
+  .viewer .views > button:not(.icon) { padding-inline: 8px; }
+  .viewer .views .places { margin-left: -4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -913,6 +920,31 @@ dialog select {
   box-shadow: 0 2px 5px #1935483d;
 }
 .canvas .question-tag:hover { background: #214b63; }
+.canvas .pet-tag {
+  position: absolute;
+  inset: 0 auto auto 0;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: min(155px, 40%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 25px;
+  border: 1px solid var(--tag-accent);
+  border-radius: 13px;
+  padding: 2px 9px;
+  background: var(--paper);
+  box-shadow: 0 2px 5px #19354822;
+}
+.canvas .pet-tag::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tag-accent);
+  margin-right: 5px;
+}
 @media (prefers-reduced-motion: reduce) {
   .work-bubble { transition: none; }
 }

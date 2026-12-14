@@ -30,6 +30,23 @@ function setup(t, days = 30) {
   return { state, office, store, open, now, step }
 }
 
+test('cooperation counts follow live appends, privacy projection and deletion', (t) => {
+  const { office, store, step } = setup(t)
+  Object.assign(office, createDefaultOffice(['agent/lead', 'agent/worker']))
+  const done = { kind: 'delegation', agent: 'lead', childAgent: 'worker', status: 'succeeded' }
+  assert.deepEqual(store.staffPairs(), [])
+  store.append(step('first', done))
+  const cached = store.staffPairs()
+  assert.deepEqual(cached, [{ a: 'agent/lead', b: 'agent/worker', count: 1 }])
+  assert.equal(store.staffPairs(), cached)
+  store.append(step('second', { ...done, lot: 's:next' }))
+  assert.equal(store.staffPairs()[0].count, 2)
+  office.display.shareText = false
+  assert.equal(store.staffPairs()[0].count, 2)
+  store.hideConversation('s')
+  assert.deepEqual(store.staffPairs(), [])
+})
+
 test('daily append, interrupted trailing line recovery, bounded retention and durable deduplication', (t) => {
   const { state, store, now, step, open } = setup(t, 2)
   store.append(step('old', { created: now - 2 * 86400000 }))
