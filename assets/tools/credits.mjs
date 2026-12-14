@@ -39,10 +39,11 @@ export async function writeCredits(root, sources, recipes) {
   const reltestCredit = `assets/reltest/의 메모리 테스트 장비 8종과 신뢰성 장비 9종의 모델·가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.reltest.credit}.`;
   const metrologyCredit = `assets/metrology/의 후공정 · HBM 계측 장비 12종과 가동 동작은 Agent Office가 Blender로 직접 제작했습니다. ${sources.metrology.credit}.`;
   const furnitureCredit = `assets/furniture/의 파티션과 스피드 게이트를 포함한 사무실 GLB ${Object.keys(sources.furniture.files).length}종과 동작은 Agent Office가 Blender로 직접 제작했습니다. 웨이퍼 액자는 웹 코드로 그립니다. ${sources.furniture.credit}.`;
+  const figureCredit = '트럼프 탁상 피규어와 전시 피규어는 Agent Office용으로 Blender에서 직접 조형한 고정형 모델입니다. 사진이나 외부 텍스처를 포함하지 않습니다.';
   const seasonsCredit = "전구와 선물 상자를 갖춘 일반·대형 크리스마스트리 등 계절 장식, 분사 화염이 있는 query-launcher 로켓과 wren 새의 인형·조각상·명판, 계절 의상 네 벌과 겨울 머리 장식 두 종은 Agent Office가 Blender에서 직접 제작했습니다.";
   const md = cell => Array.isArray(cell) ? `[${cell[0]}](${cell[1]})` : cell;
   const markdown = [
-    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', reltestCredit, '', metrologyCredit, '', furnitureCredit, '', seasonsCredit, '',
+    '# Third-party assets', '', intro, '', characterCredit, '', fabCredit, '', pkgCredit, '', hbmCredit, '', reltestCredit, '', metrologyCredit, '', furnitureCredit, '', seasonsCredit, '', figureCredit, '',
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map(cells => `| ${cells.map(md).join(' | ')} |`), '',
@@ -75,6 +76,7 @@ export async function writeCredits(root, sources, recipes) {
   <p>${metrologyCredit}</p>
   <p>${furnitureCredit}</p>
   <p>${seasonsCredit}</p>
+  <p>${figureCredit}</p>
   <div class="table"><table>
     <thead><tr>${columns.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead>
     <tbody>

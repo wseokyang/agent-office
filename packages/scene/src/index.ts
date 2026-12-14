@@ -2,7 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Bounds, Office, SceneSnapshot } from '@agent-office/world/scene'
 import { officeObjectAction, officeObjectLabels } from './office-objects.js'
-import { deriveNavigation, zoneOf, itemBounds } from '@agent-office/world/scene'
+import { deriveNavigation, zoneOf, itemBounds, figureHeight } from '@agent-office/world/scene'
 import { buildSite } from './site.js'
 import { sceneLighting, type LightMode } from './lighting.js'
 export type { LightMode } from './lighting.js'
@@ -406,6 +406,20 @@ export function createScene(
     const target = object(id)
     if (!target) return
     const { x, z } = target.position
+    const height = figureHeight(office.world.items[id])
+    if (height) {
+      // A tabletop collectible would nearly disappear at furniture scale.
+      // Set a static view slightly off the front of the placed figure.
+      frame([x - height, z - height, x + height, z + height], target.position.y + height * .5)
+      const yaw = target.rotation.y - .22
+      const direction = new T.Vector3(Math.sin(yaw), .48, Math.cos(yaw)).normalize()
+      camera.position.copy(controls.target).addScaledVector(direction, 150)
+      const span = cameraExtent(height * .89, height * 1.38, host.clientWidth / Math.max(1, host.clientHeight))
+      camera.zoom = clampTarget((camera.top - camera.bottom) / span, controls.minZoom, controls.maxZoom)
+      camera.updateProjectionMatrix()
+      controls.update()
+      return
+    }
     const radius = id === '@mascot' ? 2 : people.actors.has(id) ? 3.2 : 5.6
     frame(
       [x - radius, z - radius, x + radius, z + radius],
@@ -458,9 +472,10 @@ export function createScene(
     const entity = object(selected)
     ring.visible = !!entity
     if (entity) {
+      const height = figureHeight(office.world.items[selected])
       ring.position.copy(entity.position)
-      ring.position.y += 0.09
-      ring.scale.setScalar(selected === '@mascot' ? .75 : people.actors.has(selected) || selected.startsWith('oht-') ? 1 : 2.3)
+      ring.position.y += height ? height * .01 : .09
+      ring.scale.setScalar(height ? height * .38 : selected === '@mascot' ? .75 : people.actors.has(selected) || selected.startsWith('oht-') ? 1 : 2.3)
       if (following) {
         const diff = new T.Vector3(
           entity.position.x - controls.target.x,

@@ -285,3 +285,42 @@ test('the catalog Christmas tree fits below the office ceiling with a wide skirt
   });
   assert.ok(triangles < 25000 && lit);
 });
+
+test('portrait figures are static, correctly sized, and remain independent of staff and seasons', async t => {
+  mockAssets(t);
+  const { createDefaultOffice } = await import('@agent-office/world');
+  const { figureHeight, seasonalTemplates, seasonalVisible } = await import('@agent-office/world/scene');
+  const { placeItems, scaleSeasonalItem } = await import('@agent-office/world/decor');
+  const office = createDefaultOffice();
+  const figures = seasonalTemplates('office').filter(item => item.tags.includes('figure'));
+  assert.deepEqual(figures.map(i => i.type).sort(), ['trump-desk', 'trump-floor']);
+  assert.equal(Object.values(office.world.items).some(i => i.tags.includes('figure')), false);
+  const [x, , z] = office.world.items['meeting-table'].pose;
+  for (const item of figures) {
+    const desk = item.type === 'trump-desk';
+    const height = desk ? .48 : 1.82;
+    const model = await loadModel(item.asset);
+    assert.deepEqual(model.animations, []);
+    assert.equal(figureHeight(item), height);
+    const box = new THREE.Box3().setFromObject(model.scene, true);
+    assert.ok(Math.abs(box.min.y) < .001 && Math.abs(box.max.y - height) < .001);
+    const [west, north, east, south] = item.footprint;
+    assert.ok(box.min.x >= west && box.min.z >= north && box.max.x <= east && box.max.z <= south);
+    let faces = 0;
+    model.scene.traverse(node => {
+      if (!node.isMesh) return;
+      assert.ok(!node.isSkinnedMesh && !node.morphTargetInfluences);
+      assert.ok(node.geometry.attributes.color && node.geometry.attributes.normal);
+      faces += node.geometry.index.count / 3;
+    });
+    assert.ok(faces > 0 && faces < 32000);
+    for (const season of ['default', 'spring', 'summer', 'autumn', 'winter'])
+      assert.equal(seasonalVisible(item, season), true);
+    const { office: next, ids: [id] } = placeItems(office, item, desk ? x - .5 : x - 4, z, true);
+    assert.equal(next.world.items[id].pose[1], desk ? .881 : .02);
+    const resized = scaleSeasonalItem(next, id, 1.25);
+    assert.equal(figureHeight(resized.world.items[id]), height * 1.25);
+    assert.deepEqual(resized.parts, office.parts);
+    assert.deepEqual(resized.avatars, office.avatars);
+  }
+});

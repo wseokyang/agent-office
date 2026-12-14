@@ -114,8 +114,10 @@
     boundsPreview = $state<Bounds>()
   let placementPreview = $state.raw<Office>()
   let roomBounds = $derived(boundsPreview ?? activeSpace?.bounds)
-  const groups = ['사무 가구', '마스코트', '시즌 장식', 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
+  const officeGroups = ['사무 가구', '마스코트', '피규어', '시즌 장식']
+  const groups = [...officeGroups, 'PKG', 'HBM', '테스트·신뢰성', '계측', '분석']
   function category(i: Item) {
+    if (i.tags.includes('figure')) return '피규어'
     if (i.tags.includes('mascot')) return '마스코트'
     if (seasonalEntry(i)) return '시즌 장식'
     if (i.tags.includes('metrology')) return '계측'
@@ -165,7 +167,9 @@
   let visible = $derived(
     [...catalog.values()].filter(
       (i) =>
-        (group === cardGroup ? matchesCard(i) : category(i) === group || (group === '시즌 장식' && seasonalEntry(i))) && (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
+        (group === cardGroup ? matchesCard(i) : category(i) === group ||
+          (group === '시즌 장식' && !i.tags.includes('figure') && seasonalEntry(i))) &&
+        (i.label + ' ' + i.type).toLowerCase().includes(query.trim().toLowerCase()),
     ),
   )
   let selectedItem = $derived(selected.length === 1 && draft.world.items[selected[0]])
@@ -312,7 +316,7 @@
     armed = ''
     query = ''
     mode = 'items'
-    const zone = g === cardGroup ? motionCard?.zone : [groups[0], '마스코트', '시즌 장식'].includes(g) ? 'office' : 'cleanroom'
+    const zone = g === cardGroup ? motionCard?.zone : officeGroups.includes(g) ? 'office' : 'cleanroom'
     const tag = ({ PKG: 'pkg', HBM: 'hbm', '테스트·신뢰성': 'reltest', 계측: 'metrology' } as Record<string, string>)[g]
     const matchingBays = tag ? Object.entries(draft.world.bays).filter(([id, bay]) => id === tag || bay.tags?.includes(tag)) : []
     const bay = matchingBays.find(([id, bay]) => id === room || bay.room === room) ?? matchingBays[0]
@@ -1011,7 +1015,10 @@
         </select></label
       >
       <input placeholder="이름으로 찾기" aria-label="설비 찾기" bind:value={query} />
-      {#if selectedItem && seasonalEntry(selectedItem)}
+      {#if group === '피규어'}
+        <p class="figure-hint">탁상용은 책상이나 테이블에, 전시용은 빈 바닥에 끌어 놓으세요. 배치한 뒤 크기와 방향을 조절할 수 있습니다.</p>
+      {/if}
+      {#if selectedItem && seasonalEntry(selectedItem) && !selectedItem.tags.includes('figure')}
         <label>표시 시기
           <select disabled={!editEnabled} value={selectedItem.seasonVisibility ?? (seasonalEntry(selectedItem)?.season === 'default' ? 'always' : 'season')}
             onchange={(e) => {
@@ -1023,6 +1030,8 @@
             <option value="season">해당 계절 테마일 때만</option><option value="always">항상</option>
           </select>
         </label>
+      {/if}
+      {#if selectedItem && seasonalEntry(selectedItem)}
         <label>크기 배율<input type="number" min="0.1" step="0.1" disabled={!editEnabled}
           value={selectedItem.scale?.[0] ?? 1}
           onchange={(e) => { const value = e.currentTarget.valueAsNumber; change(() => scaleSeasonalItem(draft, selected[0], value)) }} /></label>
@@ -1032,6 +1041,7 @@
           {@const thumbnail = seasonalEntry(i) ? '/assets/seasons/' + i.type + '.webp' : thumbnails[i.type]}
           <button
             class:seasonal={group === '시즌 장식'}
+            class:figure={i.tags.includes('figure')}
             class:active={armed === i.type}
             disabled={!editEnabled}
             draggable={editEnabled}
@@ -1465,6 +1475,9 @@
     min-height: 88px;
     overflow-wrap: anywhere;
   }
+  .figure-hint { margin: 4px 0 8px; color: var(--soft); font-size: 12px; line-height: 1.55; word-break: keep-all; }
+  .tiles button.figure { padding: 8px 3px; gap: 6px; }
+  .tiles button.figure img { height: 104px; }
   .tiles button:disabled {
     opacity: 0.85;
   }

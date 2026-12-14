@@ -45,6 +45,8 @@ const topics: GuideTopic[] = [
     description: '관리자 설정의 권한에서 프로젝트의 도구 사용 규칙을 편집하고 권한 저장을 누르세요. 개별 에이전트의 규칙은 에이전트 편집 화면에서 설정할 수 있습니다.' },
   { title: '공간 꾸미기', screens: ['/settings/space'], link: '/settings/space',
     description: '공간 종류와 위치 지정을 고르고 지도에 대각선으로 드래그해 방을 그리세요. 새 사무실은 기존 바닥 옆에 그립니다. 사무실 외벽에는 창문이 자동 배치됩니다. 직접 옮기거나 삭제한 창문의 원래 자리는 비워 둡니다.' },
+  { title: '인물 피규어 배치', link: '/settings/space',
+    description: '공간 꾸미기의 가구·설비에서 피규어를 고르세요. 트럼프 탁상 피규어는 책상이나 테이블에, 전시 피규어는 빈 바닥에 놓습니다. 크기 배율과 방향을 조정한 뒤 저장하세요.' },
   { title: '가구·설비 정밀 배치', link: '/settings/space',
     description: '카탈로그에서 가구를 선택하고 연속 배치로 여러 개를 놓을 수 있습니다. 가구를 선택해 좌표 입력에서 X·Z와 각도를 입력하거나 방향키로 옮기세요. Shift로 여러 가구를 선택하고 R로 회전합니다. 배치 저장을 눌러 적용하세요.' },
   { title: '레이아웃 만들기', screens: ['/settings/space?wizard'], link: '/settings/space?wizard=1',
